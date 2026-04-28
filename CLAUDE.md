@@ -6,7 +6,7 @@
 
 ## 1. Project Overview
 
-**Purpose.** Capture Zoom cloud recordings (speaker view + screen share) — either reactively via Zoom's `recording.completed` webhook *or* on demand via a date-range pull — remove silence and dead air using `auto-editor`, and place the processed videos in a local output directory. The trimmed video *is* the deliverable — the admin UI exposes a download endpoint for each completed job.
+**Purpose.** Capture Zoom cloud recordings (speaker view + screen share, with gallery-view fallback for panel discussions) — either reactively via Zoom's `recording.completed` webhook *or* on demand via a date-range pull — remove silence and dead air using `auto-editor`, and place the processed videos in a local output directory. The trimmed video *is* the deliverable, but the un-trimmed source is preserved alongside it (`original_path`) so reviewers can compare in-browser and re-trim if needed. The admin UI exposes inline video players + download endpoints for both.
 
 **Owner.** Krishna Pallapolu, Development Manager, Meeting Minds Group.
 
@@ -576,6 +576,31 @@ Documented to prevent scope creep:
 
 ---
 
+## 14b. Admin UI surface (post-initial-commit)
+
+| Page | Path | Notes |
+|---|---|---|
+| Jobs list | `/admin/jobs` | Table with status badges, trim-ratio bars, HTMX auto-refresh every 5s, summary tiles. |
+| Job detail | `/admin/jobs/{id}` | Inline `<video>` players for original + trimmed (Range-supported), download buttons, "Direct URLs for this job" panel listing all five working endpoints with availability state, error panel with stack trace when failed, identifiers section (recording UUID, correlation ID, paths, sizes). HTMX auto-refresh every 5s while non-terminal. |
+| Logs | `/admin/logs` | Live tail of every structured log line published by app + worker. Backed by a Redis stream `logs:stream` (capped at 10,000 entries via XADD MAXLEN). Level filter (debug/info/warning/error/critical), substring search, click correlation_id to filter to one job's events. Refreshes every 3s. |
+| Docker reference | `/admin/docker` | Static page: every `docker compose` command an operator needs (lifecycle, logs, psql, Redis, queue management, volume inspection, shell access), plus a collapsible "common failure modes" accordion and a "where things live" persistence map. Each command has a copy button. |
+
+**Direct endpoints (not under `/admin/`)**:
+- `GET /jobs/{id}` — JSON status
+- `GET /jobs/{id}/download` — trimmed MP4 (attachment); accept `?inline=true` for in-browser playback
+- `GET /jobs/{id}/download/original` — un-trimmed source (downloadable from the moment download stage finishes, even if trim failed); same `?inline=true`
+
+**Original preservation**. The download stage records `original_path` and `original_bytes` on the job row. Finalize moves both files into `OUTPUT_DIR` with a stable naming convention:
+```
+{YYYY-MM-DD}_{meeting_id}_{recording_uuid_tail}.original.mp4
+{YYYY-MM-DD}_{meeting_id}_{recording_uuid_tail}.trimmed.mp4
+```
+This roughly doubles per-job storage; an explicit "delete original" button is a v1.5 follow-up.
+
+**CSP note**. The admin templates currently load Tailwind via the Play CDN (`cdn.tailwindcss.com`) and Inter + JetBrains Mono from Google Fonts. Production deploy must compile a static Tailwind bundle and self-host the fonts to satisfy the strict CSP from §7.3 — tracked as a v1.5 task.
+
+---
+
 ## 15. Open Decisions
 
 These need resolving before code freeze; they're not blockers for v1 development to start:
@@ -587,4 +612,6 @@ These need resolving before code freeze; they're not blockers for v1 development
 
 ---
 
-*Last updated: 2026-04-28. Owner: Krishna Pallapolu. Review cadence: monthly or on any architectural change.*
+*Last updated: 2026-04-28 (post first end-to-end run; added §14b for admin UI + original-file preservation). Owner: Krishna Pallapolu. Review cadence: monthly or on any architectural change.*
+
+*See [REINFORCEMENT.md](./REINFORCEMENT.md) for the running log of issues hit during the first run and how each was fixed.*

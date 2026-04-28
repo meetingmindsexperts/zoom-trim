@@ -61,6 +61,11 @@ class Settings(BaseSettings):
         "shared_screen_with_speaker_view",
         "speaker_view",
         "shared_screen",
+        # Gallery-view fallbacks for panel discussions (CLAUDE.md §17): some
+        # meetings don't enable speaker view at all, in which case we'd
+        # otherwise skip the meeting and have nothing to trim.
+        "shared_screen_with_gallery_view",
+        "gallery_view",
     )
     # Secret Token from Zoom Marketplace > Webhooks tab. Required only if you
     # register the /webhooks/zoom endpoint with Zoom; otherwise leave unset and
@@ -107,7 +112,11 @@ class Settings(BaseSettings):
 
     @property
     def oidc_configured(self) -> bool:
-        return self.oidc_client_id is not None and self.oidc_client_secret is not None
+        # Empty values in .env load as empty SecretStr / "", not None — treat
+        # those as "unconfigured" so dev-bypass kicks in when keys are blank.
+        cid = self.oidc_client_id.get_secret_value() if self.oidc_client_id else ""
+        csec = self.oidc_client_secret.get_secret_value() if self.oidc_client_secret else ""
+        return bool(cid) and bool(csec)
 
     @property
     def hmac_configured(self) -> bool:

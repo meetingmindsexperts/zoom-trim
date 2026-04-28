@@ -1,22 +1,65 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="h-full bg-slate-50">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Zoom Trim{% endblock %}</title>
-  <link rel="stylesheet" href="/admin/static/app.css">
+  <title>{% block title %}Zoom Trim{% endblock %} · MMG</title>
+
+  {# Tailwind Play CDN — fine for dev. For production, compile a static
+     bundle to /admin/static/app.css and reference that here so the strict
+     CSP in CLAUDE.md §7.3 is satisfied (no third-party origins). #}
+  <script src="https://cdn.tailwindcss.com?plugins=forms,typography"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <script src="/admin/static/htmx.min.js" defer></script>
+
+  <style>
+    body { font-family: 'Inter', ui-sans-serif, system-ui, sans-serif; font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11'; }
+    code, pre, .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+  </style>
 </head>
-<body>
-  <header class="topbar">
-    <strong>Zoom Trim & Archive</strong>
-    {% if principal %}
-      <span class="user">{{ principal.email }}</span>
-      <a href="/admin/logout">Sign out</a>
-    {% endif %}
-  </header>
-  <main>
-    {% block content %}{% endblock %}
-  </main>
+<body class="h-full text-slate-800 antialiased">
+  <div class="min-h-full">
+    <header class="border-b border-slate-200 bg-white">
+      <div class="mx-auto flex max-w-7xl items-center justify-between px-6 py-3">
+        <div class="flex items-center gap-6">
+          <a href="/admin/jobs" class="flex items-center gap-2">
+            <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
+            </span>
+            <span class="text-sm font-semibold tracking-tight text-slate-900">Zoom Trim</span>
+          </a>
+          <nav class="hidden items-center gap-1 text-sm sm:flex">
+            <a href="/admin/jobs" class="rounded-md px-2.5 py-1.5 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900">Jobs</a>
+            <a href="/admin/logs" class="rounded-md px-2.5 py-1.5 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900">Logs</a>
+            <a href="/admin/docker" class="rounded-md px-2.5 py-1.5 text-slate-600 transition hover:bg-slate-100 hover:text-slate-900">Docker</a>
+          </nav>
+        </div>
+        {% if principal %}
+        <div class="flex items-center gap-3 text-sm">
+          <div class="hidden text-right sm:block">
+            <div class="text-xs font-medium text-slate-900">{{ principal.email }}</div>
+            <div class="text-[11px] uppercase tracking-wide text-slate-400">
+              {{ principal.roles|join(' · ') if principal.roles else 'no role' }}
+            </div>
+          </div>
+          <span class="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold uppercase text-slate-600">
+            {{ (principal.email or '?')[:1] }}
+          </span>
+          <a href="/admin/logout" class="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100">Sign out</a>
+        </div>
+        {% endif %}
+      </div>
+    </header>
+
+    <main class="mx-auto max-w-7xl px-6 py-8">
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="mx-auto max-w-7xl px-6 pb-6 text-xs text-slate-400">
+      Meeting Minds Group · Recording trim pipeline
+    </footer>
+  </div>
 </body>
 </html>

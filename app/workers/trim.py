@@ -1,7 +1,10 @@
 """Stage 2: run auto-editor on the downloaded recording.
 
-Defaults: --margin 0.3sec --silent-threshold 0.04 (conservative for medical
-content per §9.3). 60 min hard timeout, configurable per job.
+Defaults: --margin 0.3sec --edit audio:threshold=0.04 (conservative for
+medical content per §9.3). 60 min hard timeout, configurable per job.
+
+auto-editor 25.x replaced the old --silent-threshold flag with the unified
+`--edit METHOD:param=value` syntax. We keep the same effective threshold.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from app.models.job import Job
 
 log = get_logger(__name__)
 
-DEFAULT_ARGS = ["--margin", "0.3sec", "--silent-threshold", "0.04"]
+DEFAULT_ARGS = ["--margin", "0.3sec", "--edit", "audio:threshold=0.04"]
 
 
 def _output_path(input_path: Path) -> Path:
@@ -92,8 +95,15 @@ def trim_recording(job_id: uuid.UUID, extra_args: list[str] | None = None) -> No
 
     rc, stderr = _run_auto_editor(scratch, output, extra_args or [], timeout)
     if rc != 0:
-        if "no audio" in stderr.lower():
+        lowered = stderr.lower()
+        if "no audio" in lowered:
             raise NoAudioTrackError(stderr.strip()[:500])
+        # auto-editor 25.x emits this when every audio segment is below the
+        # threshold and there's nothing left to render. Classify it the same
+        # as a zero-length output so operators can re-trim with a lower
+        # threshold or the conservative preset (CLAUDE.md §9.3).
+        if "empty audio timeline" in lowered or "empty timeline" in lowered:
+            raise EntireRecordingSilentError(stderr.strip()[:500])
         raise TrimToolError(stderr.strip()[:500])
 
     if not output.exists() or output.stat().st_size == 0:

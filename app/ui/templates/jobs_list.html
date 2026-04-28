@@ -1,31 +1,114 @@
 {% extends "base.html" %}
 {% block title %}Jobs{% endblock %}
+
+{% set status_styles = {
+  'pending':     ('bg-slate-100 text-slate-700',     'bg-slate-400'),
+  'downloading': ('bg-blue-50 text-blue-700',        'bg-blue-500 animate-pulse'),
+  'trimming':    ('bg-indigo-50 text-indigo-700',    'bg-indigo-500 animate-pulse'),
+  'finalizing':  ('bg-violet-50 text-violet-700',    'bg-violet-500 animate-pulse'),
+  'succeeded':   ('bg-emerald-50 text-emerald-700',  'bg-emerald-500'),
+  'failed':      ('bg-rose-50 text-rose-700',        'bg-rose-500'),
+} %}
+
+{% set total = jobs|length %}
+{% set succeeded = jobs|selectattr('status','equalto','succeeded')|list|length %}
+{% set failed = jobs|selectattr('status','equalto','failed')|list|length %}
+{% set in_flight = total - succeeded - failed %}
+
 {% block content %}
-<h1>Jobs</h1>
-<table class="jobs">
-  <thead>
-    <tr>
-      <th>Created</th>
-      <th>Topic</th>
-      <th>Status</th>
-      <th>Trim ratio</th>
-      <th>Error</th>
-      <th></th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for j in jobs %}
-    <tr>
-      <td>{{ j.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
-      <td>{{ j.meeting_topic or j.meeting_id }}</td>
-      <td><span class="status status-{{ j.status }}">{{ j.status }}</span></td>
-      <td>{{ '%.2f'|format(j.trim_ratio) if j.trim_ratio else '—' }}</td>
-      <td>{{ j.error_code or '' }}</td>
-      <td><a href="/admin/jobs/{{ j.id }}">Open</a></td>
-    </tr>
-    {% else %}
-    <tr><td colspan="6">No jobs yet.</td></tr>
-    {% endfor %}
-  </tbody>
-</table>
+<div class="flex items-center justify-between">
+  <div>
+    <h1 class="text-2xl font-semibold tracking-tight text-slate-900">Jobs</h1>
+    <p class="mt-1 text-sm text-slate-500">Live view of recordings being trimmed. Auto-refreshes every 5s.</p>
+  </div>
+</div>
+
+<div class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+  {% set tile = 'rounded-xl border border-slate-200 bg-white px-4 py-3' %}
+  <div class="{{ tile }}">
+    <div class="text-xs font-medium uppercase tracking-wide text-slate-500">Total</div>
+    <div class="mt-1 text-2xl font-semibold text-slate-900">{{ total }}</div>
+  </div>
+  <div class="{{ tile }}">
+    <div class="text-xs font-medium uppercase tracking-wide text-slate-500">In flight</div>
+    <div class="mt-1 text-2xl font-semibold text-blue-600">{{ in_flight }}</div>
+  </div>
+  <div class="{{ tile }}">
+    <div class="text-xs font-medium uppercase tracking-wide text-slate-500">Succeeded</div>
+    <div class="mt-1 text-2xl font-semibold text-emerald-600">{{ succeeded }}</div>
+  </div>
+  <div class="{{ tile }}">
+    <div class="text-xs font-medium uppercase tracking-wide text-slate-500">Failed</div>
+    <div class="mt-1 text-2xl font-semibold text-rose-600">{{ failed }}</div>
+  </div>
+</div>
+
+<div class="mt-8 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"
+     hx-get="/admin/jobs" hx-trigger="every 5s" hx-select="#jobs-table" hx-target="#jobs-table" hx-swap="outerHTML">
+  <div id="jobs-table">
+    <table class="min-w-full divide-y divide-slate-200 text-sm">
+      <thead class="bg-slate-50 text-left">
+        <tr class="text-xs font-medium uppercase tracking-wide text-slate-500">
+          <th class="px-4 py-3">Created</th>
+          <th class="px-4 py-3">Topic</th>
+          <th class="px-4 py-3">Status</th>
+          <th class="px-4 py-3">Trim ratio</th>
+          <th class="px-4 py-3">Error</th>
+          <th class="px-4 py-3 text-right">Action</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for j in jobs %}
+        {% set badge_classes, dot_classes = status_styles.get(j.status, ('bg-slate-100 text-slate-700', 'bg-slate-400')) %}
+        <tr class="transition hover:bg-slate-50">
+          <td class="whitespace-nowrap px-4 py-3 text-slate-500">
+            <div class="text-slate-700">{{ j.created_at.strftime('%b %d, %H:%M') }}</div>
+            <div class="text-xs text-slate-400">UTC</div>
+          </td>
+          <td class="px-4 py-3">
+            <div class="font-medium text-slate-900">{{ j.meeting_topic or '(untitled)' }}</div>
+            <div class="mono text-xs text-slate-400">{{ j.meeting_id }}</div>
+          </td>
+          <td class="px-4 py-3">
+            <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium {{ badge_classes }}">
+              <span class="h-1.5 w-1.5 rounded-full {{ dot_classes }}"></span>
+              {{ j.status }}
+            </span>
+          </td>
+          <td class="px-4 py-3">
+            {% if j.trim_ratio is not none %}
+              {% set pct = (j.trim_ratio * 100)|round(0)|int %}
+              <div class="flex items-center gap-2">
+                <div class="h-1.5 w-20 overflow-hidden rounded-full bg-slate-100">
+                  <div class="h-full rounded-full bg-emerald-500" style="width: {{ pct }}%"></div>
+                </div>
+                <span class="mono text-xs text-slate-600">{{ pct }}%</span>
+              </div>
+            {% else %}
+              <span class="text-slate-300">—</span>
+            {% endif %}
+          </td>
+          <td class="px-4 py-3 mono text-xs text-rose-600">{{ j.error_code or '' }}</td>
+          <td class="px-4 py-3 text-right">
+            <a href="/admin/jobs/{{ j.id }}" class="inline-flex items-center gap-1 text-sm font-medium text-slate-600 hover:text-slate-900">
+              Open
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </a>
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="6" class="px-4 py-12 text-center">
+            <div class="mx-auto max-w-sm">
+              <svg xmlns="http://www.w3.org/2000/svg" class="mx-auto h-10 w-10 text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 9h.01M15 9h.01M9 15h6"></path></svg>
+              <h3 class="mt-3 text-sm font-medium text-slate-900">No jobs yet</h3>
+              <p class="mt-1 text-sm text-slate-500">Trigger a fetch via <code class="mono rounded bg-slate-100 px-1.5 py-0.5 text-xs">POST /jobs/fetch</code> or wait for a Zoom <code class="mono rounded bg-slate-100 px-1.5 py-0.5 text-xs">recording.completed</code> webhook.</p>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
 {% endblock %}

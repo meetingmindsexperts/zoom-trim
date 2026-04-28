@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block title %}Docker reference{% endblock %}
+
+{% macro section(title, subtitle='') -%}
+  <h2 class="mt-10 text-lg font-semibold tracking-tight text-slate-900">{{ title }}</h2>
+  {% if subtitle %}<p class="mt-1 text-sm text-slate-500">{{ subtitle }}</p>{% endif %}
+{%- endmacro %}
+
+{% macro cmd(label, command, note='') %}
+<div class="mt-4 rounded-xl border border-slate-200 bg-white">
+  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
+    <div class="text-sm font-medium text-slate-800">{{ label }}</div>
+    <button type="button" onclick="navigator.clipboard.writeText(this.previousElementSibling.previousElementSibling.querySelector('code').innerText).then(()=>{this.innerText='copied';setTimeout(()=>this.innerText='copy',1200);})" class="text-xs font-medium text-slate-500 hover:text-slate-900">copy</button>
+  </div>
+  <div class="overflow-x-auto px-4 py-3">
+    <pre class="mono whitespace-pre text-xs leading-5 text-slate-800"><code>{{ command }}</code></pre>
+  </div>
+  {% if note %}
+  <div class="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">{{ note }}</div>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% block content %}
+<div>
+  <h1 class="text-2xl font-semibold tracking-tight text-slate-900">Docker reference</h1>
+  <p class="mt-1 text-sm text-slate-500">Every command you need to run, inspect, and unstick the local stack. Run from the project root: <code class="mono rounded bg-slate-100 px-1.5 py-0.5 text-xs">/Users/krishnapallapolu/Downloads/upcoming/video-edit</code>.</p>
+</div>
+
+<div class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4 text-sm">
+  {% for name, role in [
+    ('app', 'FastAPI · port 8080'),
+    ('worker', 'RQ pipeline runner'),
+    ('postgres', 'jobs DB · host 55432'),
+    ('redis', 'queue · port 6379'),
+  ] %}
+  <div class="rounded-xl border border-slate-200 bg-white p-3">
+    <div class="mono text-xs font-semibold text-slate-900">{{ name }}</div>
+    <div class="mt-1 text-xs text-slate-500">{{ role }}</div>
+  </div>
+  {% endfor %}
+</div>
+
+{{ section('Lifecycle', 'Bring the stack up, down, and restart parts of it.') }}
+{{ cmd('Start everything', 'docker compose up -d') }}
+{{ cmd('Stop everything (preserve volumes)', 'docker compose stop') }}
+{{ cmd('Tear down (DELETES Postgres + scratch volumes)', 'docker compose down -v', note='Use only when you want a clean slate. Removes the jobs table and any in-flight downloads.') }}
+{{ cmd('Restart one container', 'docker compose restart worker', note='Use after editing app/ — the volume mount picks up changes immediately, the restart re-imports modules.') }}
+{{ cmd('Rebuild image (after Dockerfile or pyproject change)', 'docker compose build worker && docker compose up -d worker') }}
+
+{{ section('Status & health') }}
+{{ cmd('Container status', 'docker compose ps') }}
+{{ cmd('App health probe', 'curl -s http://localhost:8080/healthz | jq') }}
+{{ cmd('Live container resource usage', 'docker stats --no-stream') }}
+
+{{ section('Logs', 'JSON-structured. Pair with the in-app /admin/logs page for searching.') }}
+{{ cmd('Follow all containers', 'docker compose logs -f') }}
+{{ cmd('Worker only, last 200 lines', 'docker compose logs --tail 200 worker') }}
+{{ cmd('Pretty-print JSON output', "docker compose logs -f worker --no-log-prefix 2>&1 | jq -R 'fromjson? // .'") }}
+{{ cmd('Filter by correlation ID', "docker compose logs worker | grep '<correlation_id>'", note="Each job's correlation ID is on its detail page.") }}
+
+{{ section('Postgres', 'jobs table is the source of truth.') }}
+{{ cmd('psql shell (inside container)', 'docker compose exec postgres psql -U zoom_trim -d zoom_trim') }}
+{{ cmd('psql shell (from host, native client)', 'PGPASSWORD=zoom_trim psql -h localhost -p 55432 -U zoom_trim -d zoom_trim') }}
+{{ cmd('All jobs sorted by creation time', "docker compose exec postgres psql -U zoom_trim -d zoom_trim -c \"SELECT id, status, error_code, meeting_topic, created_at FROM jobs ORDER BY created_at DESC;\"") }}
+{{ cmd('Reset every job to pending (for re-run)', "docker compose exec postgres psql -U zoom_trim -d zoom_trim -c \"UPDATE jobs SET status='pending', error_code=NULL, error_detail=NULL, attempts=0, last_heartbeat=NULL, updated_at=now();\"", note="Re-enqueueing from RQ is a separate step — see Redis section below.") }}
+{{ cmd('Apply database migrations', 'docker compose exec app alembic upgrade head') }}
+{{ cmd('Generate a new migration', "docker compose exec app alembic revision --autogenerate -m 'description'") }}
+
+{{ section('Redis & job queue') }}
+{{ cmd('redis-cli', 'docker compose exec redis redis-cli') }}
+{{ cmd('Queue depth', "docker compose exec redis redis-cli LLEN rq:queue:zoom-trim") }}
+{{ cmd('All RQ keys', "docker compose exec redis redis-cli --scan --pattern 'rq:*'") }}
+{{ cmd('Flush Redis (clears queue + token cache)', 'docker compose exec redis redis-cli FLUSHDB', note='Safe in dev — Redis here is purely cache + queue. Postgres holds all durable state.') }}
+{{ cmd('Re-enqueue a specific job by id', "docker compose exec app python -c \"
+from redis import Redis
+from rq import Queue
+from app.config import settings
+from app.workers.runner import QUEUE_NAME
+conn = Redis.from_url(settings.redis_url.get_secret_value())
+q = Queue(QUEUE_NAME, connection=conn)
+q.enqueue('app.workers.pipeline.run_pipeline', '<JOB_ID>', job_timeout=7200)
+print('depth:', q.count)
+\"") }}
+
+{{ section('Pipeline operations') }}
+{{ cmd('Backfill recordings for a date range', 'docker compose exec app python -m app.cli fetch --from 2026-04-25 --to 2026-04-28 --user me') }}
+{{ cmd('CLI help', 'docker compose exec app python -m app.cli --help') }}
+{{ cmd('Inspect a single job', 'docker compose exec app python -m app.cli status --id <JOB_ID>') }}
+
+{{ section('Scratch & output volumes', 'Where in-flight downloads and final files live.') }}
+{{ cmd('List scratch (in-flight downloads)', 'docker compose exec worker ls -lh /var/lib/zoom-trim/scratch/') }}
+{{ cmd('List output (finalized videos)', 'docker compose exec worker ls -lh /var/lib/zoom-trim/output/') }}
+{{ cmd('Disk free in worker', 'docker compose exec worker df -h /var/lib/zoom-trim') }}
+{{ cmd('Copy a finalized file to host', 'docker compose cp worker:/var/lib/zoom-trim/output/<FILENAME>.trimmed.mp4 ~/Downloads/') }}
+
+{{ section('Shell access', 'Drop into a container for debugging.') }}
+{{ cmd('App shell (uvicorn host)', 'docker compose exec app /bin/sh') }}
+{{ cmd('Worker shell (where ffmpeg + auto-editor live)', 'docker compose exec worker /bin/sh') }}
+{{ cmd('Verify auto-editor inside the worker', 'docker compose exec worker auto-editor --version') }}
+{{ cmd('Verify ffmpeg / ffprobe', 'docker compose exec worker ffmpeg -version | head -1 && docker compose exec worker ffprobe -version | head -1') }}
+{{ cmd('Open a Python REPL with app context', 'docker compose exec app python') }}
+
+{{ section('Common failure modes', 'When something is wrong, start here.') }}
+
+<div class="mt-4 space-y-3">
+  {% for issue, action in [
+    ('Job stuck in `downloading` for &gt; 5 min', 'Worker probably crashed mid-stream. <code class="mono rounded bg-slate-100 px-1 py-0.5 text-xs">docker compose logs --since 5m worker</code> to inspect, then reset the job to <code class="mono rounded bg-slate-100 px-1 py-0.5 text-xs">pending</code> and re-enqueue (commands above). Resumable download skips already-fetched bytes via the 416 short-circuit.'),
+    ('Auth shows <code class="mono rounded bg-slate-100 px-1 py-0.5 text-xs">{"error":"auth_error"}</code>', 'Dev bypass not active. Check <code class="mono rounded bg-slate-100 px-1 py-0.5 text-xs">docker compose exec app python -c "from app.config import settings; print(settings.dev_auth_bypass)"</code> — should be True in dev.'),
+    ('Zoom returns 400 on <code class="mono rounded bg-slate-100 px-1 py-0.5 text-xs">/meetings/{id}/recordings</code>', 'Numeric meeting ID was passed instead of UUID. The fix is in the codebase; if it recurs, see REINFORCEMENT.md §2.'),
+    ('<code class="mono rounded bg-slate-100 px-1 py-0.5 text-xs">trim_tool_error: Unknown option</code>', 'auto-editor flags drift between minor versions. Update <code class="mono rounded bg-slate-100 px-1 py-0.5 text-xs">DEFAULT_ARGS</code> in app/workers/trim.py.'),
+    ('<code class="mono rounded bg-slate-100 px-1 py-0.5 text-xs">entire_recording_silent</code>', "Audio threshold too high. Re-trim with a custom <code class=\"mono rounded bg-slate-100 px-1 py-0.5 text-xs\">--edit audio:threshold=0.01</code> via the per-job re-trim form (when implemented), or temporarily lower DEFAULT_ARGS in trim.py."),
+    ('Permission denied writing to <code class="mono rounded bg-slate-100 px-1 py-0.5 text-xs">/var/lib/zoom-trim</code>', "Volume owned by the wrong user. <code class=\"mono rounded bg-slate-100 px-1 py-0.5 text-xs\">docker compose down -v</code> and bring back up — the named volume is recreated with appuser ownership."),
+    ('Container won\'t start with <code class="mono rounded bg-slate-100 px-1 py-0.5 text-xs">port already in use</code>', "Native Postgres on macOS uses 5432 and the sibling project uses 5433 — this stack is on host port 55432. If 55432 is taken, stop the conflict or change the mapping in docker-compose.yml."),
+  ] %}
+  <details class="rounded-xl border border-slate-200 bg-white">
+    <summary class="cursor-pointer px-4 py-3 text-sm font-medium text-slate-800">{{ issue|safe }}</summary>
+    <div class="border-t border-slate-100 px-4 py-3 text-sm text-slate-600">{{ action|safe }}</div>
+  </details>
+  {% endfor %}
+</div>
+
+{{ section('Where things live', 'Mental map of the moving parts.') }}
+<div class="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white">
+  <table class="min-w-full divide-y divide-slate-200 text-sm">
+    <thead class="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+      <tr><th class="px-4 py-2.5">Resource</th><th class="px-4 py-2.5">Where</th><th class="px-4 py-2.5">Persistence</th></tr>
+    </thead>
+    <tbody class="divide-y divide-slate-100 mono text-xs">
+      <tr><td class="px-4 py-2.5 text-slate-700">Job rows + audit log</td><td class="px-4 py-2.5">postgres container, named volume <code>pgdata</code></td><td class="px-4 py-2.5 text-slate-500">Survives restart</td></tr>
+      <tr><td class="px-4 py-2.5 text-slate-700">In-flight downloads</td><td class="px-4 py-2.5">worker:/var/lib/zoom-trim/scratch (named volume)</td><td class="px-4 py-2.5 text-slate-500">Survives restart, swept after 24h on failure</td></tr>
+      <tr><td class="px-4 py-2.5 text-slate-700">Trimmed + original outputs</td><td class="px-4 py-2.5">worker:/var/lib/zoom-trim/output</td><td class="px-4 py-2.5 text-slate-500">Container-internal · bind to host for direct access</td></tr>
+      <tr><td class="px-4 py-2.5 text-slate-700">RQ queue, OAuth token cache, log stream</td><td class="px-4 py-2.5">redis container</td><td class="px-4 py-2.5 text-slate-500">Lost on FLUSHDB or container removal</td></tr>
+      <tr><td class="px-4 py-2.5 text-slate-700">Source code (live mount)</td><td class="px-4 py-2.5">./app → /app/app inside containers</td><td class="px-4 py-2.5 text-slate-500">Edits visible immediately, restart to re-import</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="mt-10 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+  More context: <a href="https://github.com/meetingmindsexperts/zoom-trim/blob/main/CLAUDE.md" class="font-medium text-slate-900 underline">CLAUDE.md</a> (architecture spec) ·
+  <a href="https://github.com/meetingmindsexperts/zoom-trim/blob/main/LOCAL_SETUP.md" class="font-medium text-slate-900 underline">LOCAL_SETUP.md</a> (first-run walkthrough) ·
+  <a href="https://github.com/meetingmindsexperts/zoom-trim/blob/main/REINFORCEMENT.md" class="font-medium text-slate-900 underline">REINFORCEMENT.md</a> (errors faced & fixes).
+</div>
+{% endblock %}

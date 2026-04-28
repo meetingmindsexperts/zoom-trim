@@ -66,6 +66,10 @@ class Job(Base):
     scratch_path: Mapped[str | None] = mapped_column(Text)
     output_path: Mapped[str | None] = mapped_column(Text)
     output_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    # Durable path to the un-trimmed Zoom recording, kept so reviewers can
+    # compare original vs trimmed in the admin UI.
+    original_path: Mapped[str | None] = mapped_column(Text)
+    original_bytes: Mapped[int | None] = mapped_column(BigInteger)
     input_duration_s: Mapped[float | None] = mapped_column(Float)
     output_duration_s: Mapped[float | None] = mapped_column(Float)
     trim_ratio: Mapped[float | None] = mapped_column(Float)

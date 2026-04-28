@@ -333,6 +333,7 @@
   <a href="#testing">Testing layers</a>
 
   <h2>Meta</h2>
+  <a href="#post-first-run">Post-first-run additions</a>
   <a href="#updating">Keeping this doc in sync</a>
 </aside>
 
@@ -915,6 +916,47 @@ LOGGING_REDACT_KEYS: <span class="fn">frozenset</span>[<span class="kw">str</spa
 </table>
 </section>
 
+<!-- ============== POST-FIRST-RUN ADDITIONS ============== -->
+<section id="post-first-run">
+<h2>Post-first-run additions (2026-04-28)</h2>
+<p class="why">Things that landed after the first end-to-end run on real Zoom recordings. None of these change the architecture; they fill in gaps that only became visible once data flowed.</p>
+
+<h3>Original-file preservation</h3>
+<p>The download stage now writes <code class="inline">original_path</code> and <code class="inline">original_bytes</code> to the job row in addition to <code class="inline">scratch_path</code>. <code class="inline">finalize()</code> moves the trimmed and the original side-by-side into <code class="inline">OUTPUT_DIR</code>:</p>
+<pre><code>{YYYY-MM-DD}_{meeting_id}_{recording_uuid_tail}.original.mp4
+{YYYY-MM-DD}_{meeting_id}_{recording_uuid_tail}.trimmed.mp4</code></pre>
+<p>Why: a reviewer needs both to verify the trim. Also, when trim fails (silence threshold tuning, codec issues), the original is still accessible via <code class="inline">GET /jobs/{id}/download/original</code> — the endpoint doesn't require <code class="inline">status=succeeded</code>, only <code class="inline">original_path</code> being non-null. Migration: <code class="inline">0003_original_path</code>.</p>
+
+<h3>Inline video playback</h3>
+<p>Both download endpoints accept <code class="inline">?inline=true</code>, which sets <code class="inline">Content-Disposition: inline</code> instead of <code class="inline">attachment</code>. The job-detail page embeds two <code class="inline">&lt;video&gt;</code> elements (original on the left, trimmed on the right) and HTML5 video uses Range requests to seek — <code class="inline">FastAPI.FileResponse</code> supports those out of the box.</p>
+
+<h3>Admin pages</h3>
+<table>
+<tr><th>Page</th><th>What it shows</th></tr>
+<tr><td><code class="inline">/admin/jobs</code></td><td>Live table with status badges, trim-ratio bars, summary tiles. HTMX polls <code class="inline">/admin/jobs</code> every 5s and swaps just the table — no full reload.</td></tr>
+<tr><td><code class="inline">/admin/jobs/{id}</code></td><td>Inline video players + download buttons + a "Direct URLs for this job" panel listing all five endpoints with availability state. Auto-refreshes while non-terminal.</td></tr>
+<tr><td><code class="inline">/admin/logs</code></td><td>Live tail of every structured log line. Backed by a Redis stream <code class="inline">logs:stream</code> capped at 10,000 entries. Level filter, substring search, click-to-filter on correlation ID.</td></tr>
+<tr><td><code class="inline">/admin/docker</code></td><td>Static reference page with every <code class="inline">docker compose</code> command an operator needs (lifecycle, logs, psql, Redis, queue mgmt, volumes, shells), plus a collapsible failure-modes accordion. Each command has a copy button.</td></tr>
+</table>
+<p class="why">Tailwind via CDN + HTMX + Jinja2. No build step. Production needs to compile a static Tailwind bundle to satisfy the strict CSP.</p>
+
+<h3>Log stream → Redis</h3>
+<p>A new structlog processor (<code class="inline">emit_to_stream</code>) runs <em>after</em> the redaction step and publishes every log entry into a Redis stream via <code class="inline">XADD … MAXLEN ~ 10000</code>. The bound makes it self-GCing; both the API and worker publish; the <code class="inline">/admin/logs</code> route reads with <code class="inline">XREVRANGE</code>. Why Redis Streams over a logs table: bounded by design, cross-process, no schema migration, and Postgres stays the source of truth for jobs (not transient events).</p>
+
+<h3>Bug-fixes also worth knowing about</h3>
+<ul>
+  <li><strong>Empty-but-not-None SecretStr</strong>: pydantic loads <code class="inline">OIDC_CLIENT_ID=</code> as <code class="inline">SecretStr("")</code>, not <code class="inline">None</code>. <code class="inline">oidc_configured</code> now checks the unwrapped string is truthy.</li>
+  <li><strong>Zoom 400 on past meetings</strong>: numeric meeting ID resolves only the live instance. Past-meeting recordings must use the meeting UUID, URL-encoded (and double-encoded if it begins with <code class="inline">/</code> or contains <code class="inline">//</code>). Helper: <code class="inline">_encode_meeting_path()</code>.</li>
+  <li><strong>auto-editor 25.x flag rename</strong>: <code class="inline">--silent-threshold 0.04</code> → <code class="inline">--edit audio:threshold=0.04</code>. The flag now lives only in <code class="inline">DEFAULT_ARGS</code>.</li>
+  <li><strong>numpy was a real transitive dep</strong>: skipped by <code class="inline">--no-deps</code>; now installed explicitly in the Dockerfile (<code class="inline">numpy==2.0.2</code>).</li>
+  <li><strong>"empty audio timeline" → entire_recording_silent</strong>: trim.py now classifies that auto-editor message correctly so operators can re-trim with a lower threshold instead of debugging a generic <code class="inline">trim_tool_error</code>.</li>
+  <li><strong>Gallery-view fallback</strong>: panel-discussion meetings come back as <code class="inline">shared_screen_with_gallery_view</code>, so it's now in the preferred-types list as a fallback below the speaker-view options.</li>
+  <li><strong>416 short-circuit</strong>: when the scratch file is already at <code class="inline">expected_size</code>, <code class="inline">_download_with_resume</code> returns immediately instead of asking for <code class="inline">Range: bytes=&lt;total&gt;-</code> (which Zoom rejects with 416).</li>
+  <li><strong>Token leak via tracebacks</strong>: <code class="inline">httpx.HTTPStatusError</code> includes the URL in <code class="inline">__str__</code>; we re-raise with a scrubbed URL so RQ's stdout traceback never carries the AWS-signed query string. Combined with promoting <code class="inline">httpx</code> + <code class="inline">httpcore</code> loggers to WARNING.</li>
+</ul>
+<p>Full rationale and generalizations for each in <a href="REINFORCEMENT.md">REINFORCEMENT.md</a>.</p>
+</section>
+
 <!-- ============== META ============== -->
 <section id="updating">
 <h2>Keeping this doc in sync</h2>
@@ -926,7 +968,7 @@ LOGGING_REDACT_KEYS: <span class="fn">frozenset</span>[<span class="kw">str</spa
 </section>
 
 <footer>
-  Last updated: 2026-04-28 (post pull-mode refactor) · Owner: Krishna Pallapolu · Source spec: <code class="inline">CLAUDE.md</code>
+  Last updated: 2026-04-28 (post first end-to-end run; added §post-first-run) · Owner: Krishna Pallapolu · Source spec: <code class="inline">CLAUDE.md</code>
 </footer>
 
 </main>

@@ -1,10 +1,13 @@
-"""Admin UI routes: OIDC login, job list, job detail, retry/delete."""
+"""Admin UI routes: OIDC login, job list, job detail, retry/delete, logs."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
+from typing import Any
 
+import redis
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -14,7 +17,7 @@ from app.auth import oidc
 from app.auth.rbac import Action, current_principal, require
 from app.config import settings
 from app.db.session import session_scope
-from app.logging_config import get_logger
+from app.logging_config import LOG_STREAM_KEY, get_logger
 from app.models.job import Job
 
 router = APIRouter()
@@ -78,4 +81,65 @@ def job_detail(
             raise HTTPException(status_code=404, detail="job_not_found")
     return templates.TemplateResponse(
         request, "job_detail.html", {"job": job, "principal": current_principal(request)}
+    )
+
+
+_LEVELS = ("debug", "info", "warning", "error", "critical")
+
+
+def _read_log_entries(min_level: str, query: str | None, limit: int) -> list[dict[str, Any]]:
+    """Read most recent entries from the Redis log stream, newest first."""
+    try:
+        r = redis.Redis.from_url(settings.redis_url.get_secret_value())
+        raw = r.xrevrange(LOG_STREAM_KEY, count=limit * 4)  # over-fetch for filter
+    except Exception:
+        return []
+
+    min_idx = _LEVELS.index(min_level) if min_level in _LEVELS else 0
+    out: list[dict[str, Any]] = []
+    for stream_id, fields in raw:
+        try:
+            data = json.loads(fields[b"json"])
+        except Exception:
+            continue
+        level = (data.get("level") or "info").lower()
+        if level in _LEVELS and _LEVELS.index(level) < min_idx:
+            continue
+        if query and query.lower() not in json.dumps(data, default=str).lower():
+            continue
+        data["_id"] = stream_id.decode() if isinstance(stream_id, bytes) else str(stream_id)
+        out.append(data)
+        if len(out) >= limit:
+            break
+    return out
+
+
+@router.get("/docker", response_class=HTMLResponse)
+def docker_page(
+    request: Request,
+    _: dict[str, object] = Depends(require(Action.VIEW_JOB_LIST)),
+) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request, "docker.html", {"principal": current_principal(request)}
+    )
+
+
+@router.get("/logs", response_class=HTMLResponse)
+def logs_page(
+    request: Request,
+    level: str = "info",
+    q: str | None = None,
+    _: dict[str, object] = Depends(require(Action.VIEW_JOB_LIST)),
+) -> HTMLResponse:
+    entries = _read_log_entries(level.lower(), q, limit=200)
+    return templates.TemplateResponse(
+        request,
+        "logs.html",
+        {
+            "entries": entries,
+            "principal": current_principal(request),
+            "level": level.lower(),
+            "query": q or "",
+            "levels": _LEVELS,
+        },
     )

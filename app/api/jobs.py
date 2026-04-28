@@ -100,8 +100,16 @@ def get_job(job_id: uuid.UUID) -> JobResponse:
         return _to_response(job)
 
 
+def _serve_file(path: Path, *, attachment: bool) -> FileResponse:
+    headers = None
+    if not attachment:
+        # Inline playback: tell the browser to render in <video>, not download.
+        headers = {"Content-Disposition": f'inline; filename="{path.name}"'}
+    return FileResponse(path, media_type="video/mp4", filename=path.name, headers=headers)
+
+
 @router.get("/{job_id}/download")
-def download(job_id: uuid.UUID) -> FileResponse:
+def download(job_id: uuid.UUID, inline: bool = False) -> FileResponse:
     with session_scope() as s:
         job = s.get(Job, job_id)
         if job is None:
@@ -111,4 +119,22 @@ def download(job_id: uuid.UUID) -> FileResponse:
         path = Path(job.output_path)
     if not path.exists():
         raise HTTPException(status_code=410, detail="output_missing")
-    return FileResponse(path, media_type="video/mp4", filename=path.name)
+    return _serve_file(path, attachment=not inline)
+
+
+@router.get("/{job_id}/download/original")
+def download_original(job_id: uuid.UUID, inline: bool = False) -> FileResponse:
+    """Stream the un-trimmed Zoom recording (kept for visual diff / re-trim)."""
+    with session_scope() as s:
+        job = s.get(Job, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="job_not_found")
+        # Original is available from the moment the download stage finishes,
+        # not just after success — useful when trim fails and you want to
+        # inspect the raw Zoom file.
+        if not job.original_path:
+            raise HTTPException(status_code=409, detail="original_not_available")
+        path = Path(job.original_path)
+    if not path.exists():
+        raise HTTPException(status_code=410, detail="original_missing")
+    return _serve_file(path, attachment=not inline)

@@ -17,6 +17,24 @@ docker compose up
 
 App on `:8080`. The admin UI is at <http://localhost:8080/admin/jobs> and auto-logs in as a dev user (no SSO needed in development).
 
+### Admin pages
+
+| Page | URL |
+|---|---|
+| Jobs (live, auto-refreshing) | <http://localhost:8080/admin/jobs> |
+| Job detail (inline original + trimmed players) | `/admin/jobs/{id}` |
+| Logs (live tail, level filter, correlation search) | <http://localhost:8080/admin/logs> |
+| Docker reference (commands + troubleshooting) | <http://localhost:8080/admin/docker> |
+
+### Direct video URLs (no UI)
+
+| Path | Purpose |
+|---|---|
+| `GET /jobs/{id}/download` | Trimmed MP4 (downloads as attachment) |
+| `GET /jobs/{id}/download?inline=true` | Trimmed MP4 (browser playback) |
+| `GET /jobs/{id}/download/original` | Un-trimmed source from Zoom (downloads) |
+| `GET /jobs/{id}/download/original?inline=true` | Un-trimmed source (browser playback) |
+
 ## Trigger a fetch (CLI)
 
 ```bash
@@ -54,7 +72,9 @@ PENDING → DOWNLOADING → TRIMMING → FINALIZING → SUCCEEDED
                                                 FAILED
 ```
 
-`GET /jobs/{id}` returns status; `GET /jobs/{id}/download` streams the trimmed MP4 once `SUCCEEDED`.
+`GET /jobs/{id}` returns status; `GET /jobs/{id}/download` streams the trimmed MP4 once `SUCCEEDED`. The un-trimmed source is preserved under `original_path` from the moment the download stage completes — accessible at `GET /jobs/{id}/download/original` even when trim itself fails, so reviewers can inspect the raw Zoom file.
+
+For a running log of issues hit during the first end-to-end run and how each was fixed, see [REINFORCEMENT.md](./REINFORCEMENT.md).
 
 ## Tests, lint, security
 
