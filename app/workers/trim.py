@@ -29,7 +29,19 @@ from app.models.job import Job
 
 log = get_logger(__name__)
 
-DEFAULT_ARGS = ["--margin", "0.3sec", "--edit", "audio:threshold=0.04"]
+# Cap re-encode bitrate so the trimmed output isn't massively bigger than the
+# Zoom source. Zoom's gallery-view recordings sit around 700 kbps for 1440p;
+# auto-editor's default re-encode targets a much higher bitrate which can
+# inflate output 6× the input. 2 Mbps (libx264, AAC 128k) is a quality
+# baseline that comfortably preserves clinical content while keeping output
+# size sane. Override per-job via the re-trim form (CLAUDE.md §9.3).
+DEFAULT_ARGS = [
+    "--margin", "0.3sec",
+    "--edit", "audio:threshold=0.04",
+    "--video-codec", "libx264",
+    "--video-bitrate", "2M",
+    "--audio-bitrate", "128k",
+]
 
 
 def _output_path(input_path: Path) -> Path:

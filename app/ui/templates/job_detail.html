@@ -89,7 +89,7 @@
             <div class="mt-1 text-sm text-emerald-900">
               {{ fmt_bytes(job.output_bytes) }}
               {% if job.output_duration_s %} · {{ fmt_secs(job.output_duration_s) }}{% endif %}
-              {% if job.trim_ratio is not none %} · {{ ((1 - job.trim_ratio) * 100)|round(0)|int }}% shorter{% endif %}
+              {% if job.trim_ratio is not none %} · {{ (job.trim_ratio * 100)|round(0)|int }}% shorter{% endif %}
             </div>
           </div>
         </div>

@@ -44,6 +44,10 @@ services:
       - ./tests:/app/tests
       - ./alembic.ini:/app/alembic.ini
       - scratch:/var/lib/zoom-trim/scratch
+      # OUTPUT_DIR bound to the host so finalized videos appear in Finder
+      # under ~/Movies/zoom-trimmed AND both containers see the same files
+      # (the API serves them; the worker writes them).
+      - ${HOME}/Movies/zoom-trimmed:/var/lib/zoom-trim/output
     command: uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload
 
   worker:
@@ -57,6 +61,7 @@ services:
     volumes:
       - ./app:/app/app
       - scratch:/var/lib/zoom-trim/scratch
+      - ${HOME}/Movies/zoom-trimmed:/var/lib/zoom-trim/output
     command: python -m app.workers.runner
 
 volumes:
