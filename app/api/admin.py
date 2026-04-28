@@ -81,6 +81,93 @@ def jobs_page(
     )
 
 
+def _enqueue_pipeline(job_id: uuid.UUID) -> None:
+    from rq import Queue
+
+    from app.workers.runner import QUEUE_NAME
+
+    conn = redis.Redis.from_url(settings.redis_url.get_secret_value())
+    q = Queue(QUEUE_NAME, connection=conn)
+    q.enqueue("app.workers.pipeline.run_pipeline", str(job_id), job_timeout=7200)
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_job(
+    request: Request,
+    job_id: uuid.UUID,
+    _: dict[str, object] = Depends(require(Action.RETRY_JOB)),
+) -> RedirectResponse:
+    """Mark a non-terminal job as cancelled.
+
+    Pending jobs vanish from the queue immediately. In-flight jobs see the
+    status change at their next state-transition checkpoint — the worker
+    UPDATEs are guarded by `WHERE status = <expected_previous>`, so once
+    the row is `failed`, any further write becomes a no-op.
+    """
+    principal = current_principal(request)
+    with session_scope() as s:
+        job = s.get(Job, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="job_not_found")
+        prior = job.status
+        if prior in ("succeeded", "failed", "skipped_empty", "failed_orphaned"):
+            log.info("admin.cancel.noop", job_id=str(job_id), status=prior)
+            return RedirectResponse(
+                f"/admin/jobs/{job_id}?flash=Already+terminal+({prior})&flash_kind=info",
+                status_code=303,
+            )
+        job.status = "failed"
+        job.error_code = "cancelled_by_operator"
+        job.error_detail = f"Cancelled by {principal.get('email')} from status={prior}"
+    log.warning(
+        "admin.cancel.applied",
+        job_id=str(job_id),
+        principal=principal.get("email"),
+        prior_status=prior,
+    )
+    return RedirectResponse(
+        f"/admin/jobs/{job_id}?flash=Job+cancelled+(was+{prior})&flash_kind=success",
+        status_code=303,
+    )
+
+
+@router.post("/jobs/{job_id}/retry")
+def retry_job(
+    request: Request,
+    job_id: uuid.UUID,
+    _: dict[str, object] = Depends(require(Action.RETRY_JOB)),
+) -> RedirectResponse:
+    """Reset a failed job and re-enqueue it.
+
+    Preserves the original recording_uuid + source_event so the new run
+    picks up exactly where the failure happened (resumable download will
+    short-circuit if the scratch file is already complete).
+    """
+    principal = current_principal(request)
+    with session_scope() as s:
+        job = s.get(Job, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="job_not_found")
+        if job.status not in ("failed", "failed_orphaned"):
+            return RedirectResponse(
+                f"/admin/jobs/{job_id}?flash=Only+failed+jobs+can+be+retried&flash_kind=error",
+                status_code=303,
+            )
+        job.status = "pending"
+        job.error_code = None
+        job.error_detail = None
+        job.attempts = 0
+        job.last_heartbeat = None
+    _enqueue_pipeline(job_id)
+    log.info(
+        "admin.retry.enqueued", job_id=str(job_id), principal=principal.get("email")
+    )
+    return RedirectResponse(
+        f"/admin/jobs/{job_id}?flash=Job+re-enqueued&flash_kind=success",
+        status_code=303,
+    )
+
+
 @router.post("/trigger")
 def trigger_fetch(
     request: Request,
@@ -128,13 +215,22 @@ def job_detail(
     request: Request,
     job_id: uuid.UUID,
     _: dict[str, object] = Depends(require(Action.VIEW_JOB_DETAIL)),
+    flash: str | None = None,
+    flash_kind: str | None = None,
 ) -> HTMLResponse:
     with session_scope() as s:
         job = s.get(Job, job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="job_not_found")
     return templates.TemplateResponse(
-        request, "job_detail.html", {"job": job, "principal": current_principal(request)}
+        request,
+        "job_detail.html",
+        {
+            "job": job,
+            "principal": current_principal(request),
+            "flash": flash,
+            "flash_kind": flash_kind or "info",
+        },
     )
 
 
