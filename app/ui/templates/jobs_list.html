@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Jobs{% endblock %}
+{% block content %}
+<h1>Jobs</h1>
+<table class="jobs">
+  <thead>
+    <tr>
+      <th>Created</th>
+      <th>Topic</th>
+      <th>Status</th>
+      <th>Trim ratio</th>
+      <th>Error</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for j in jobs %}
+    <tr>
+      <td>{{ j.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td>{{ j.meeting_topic or j.meeting_id }}</td>
+      <td><span class="status status-{{ j.status }}">{{ j.status }}</span></td>
+      <td>{{ '%.2f'|format(j.trim_ratio) if j.trim_ratio else '—' }}</td>
+      <td>{{ j.error_code or '' }}</td>
+      <td><a href="/admin/jobs/{{ j.id }}">Open</a></td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6">No jobs yet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

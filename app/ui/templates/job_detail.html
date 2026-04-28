@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Job {{ job.id }}{% endblock %}
+{% block content %}
+<h1>Job {{ job.id }}</h1>
+<dl>
+  <dt>Status</dt><dd><span class="status status-{{ job.status }}">{{ job.status }}</span></dd>
+  <dt>Recording UUID</dt><dd>{{ job.recording_uuid }}</dd>
+  <dt>Meeting topic</dt><dd>{{ job.meeting_topic }}</dd>
+  <dt>Entity</dt><dd>{{ job.entity or '—' }}</dd>
+  <dt>Trim ratio</dt><dd>{{ '%.2f'|format(job.trim_ratio) if job.trim_ratio else '—' }}</dd>
+  <dt>Input duration (s)</dt><dd>{{ job.input_duration_s or '—' }}</dd>
+  <dt>Output duration (s)</dt><dd>{{ job.output_duration_s or '—' }}</dd>
+  <dt>Correlation ID</dt><dd>{{ job.correlation_id }}</dd>
+  <dt>Output</dt><dd>
+    {% if job.output_path %}
+      <a href="/jobs/{{ job.id }}/download">Download trimmed video</a>
+      <small>({{ job.output_bytes or 0 }} bytes)</small>
+    {% else %}—{% endif %}
+  </dd>
+  {% if job.error_code %}
+  <dt>Error</dt><dd>{{ job.error_code }} — {{ job.error_detail }}</dd>
+  {% endif %}
+</dl>
+<p><a href="/admin/jobs">← back</a></p>
+{% endblock %}

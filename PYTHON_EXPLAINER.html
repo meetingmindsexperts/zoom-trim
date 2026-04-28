@@ -1,0 +1,972 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zoom Trim — Codebase Explainer</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #161922;
+    --panel-2: #1d2230;
+    --fg: #e6e8ee;
+    --muted: #9aa3b2;
+    --accent: #7cc4ff;
+    --accent-2: #9ef0c8;
+    --warn: #ffd479;
+    --err: #ff8a8a;
+    --code-bg: #0b0d12;
+    --border: #262b38;
+    --kbd-bg: #2a3040;
+    --shadow: 0 8px 24px rgba(0,0,0,.35);
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #fbfbfd;
+      --panel: #ffffff;
+      --panel-2: #f3f5fa;
+      --fg: #1c1f26;
+      --muted: #5a6172;
+      --accent: #1f6feb;
+      --accent-2: #1a7f5a;
+      --warn: #8c5a00;
+      --err: #b00020;
+      --code-bg: #f3f5fa;
+      --border: #e3e6ee;
+      --kbd-bg: #e3e6ee;
+      --shadow: 0 8px 20px rgba(20,30,60,.08);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+    line-height: 1.55;
+    font-size: 15.5px;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 280px 1fr;
+    min-height: 100vh;
+  }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    aside.toc { position: static; border-right: none; border-bottom: 1px solid var(--border); }
+  }
+
+  aside.toc {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    height: 100vh;
+    overflow-y: auto;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    padding: 1.25rem 1rem 2rem;
+  }
+  aside.toc h2 {
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin: 1.2rem 0 0.4rem;
+  }
+  aside.toc h2:first-child { margin-top: 0; }
+  aside.toc a {
+    display: block;
+    padding: 0.25rem 0.5rem;
+    border-radius: 6px;
+    color: var(--fg);
+    font-size: 0.92rem;
+  }
+  aside.toc a:hover { background: var(--panel-2); text-decoration: none; }
+  aside.toc a.active { background: var(--panel-2); color: var(--accent); }
+  aside.toc .brand {
+    display: flex; gap: .6rem; align-items: center;
+    font-weight: 700; font-size: 1.05rem; margin-bottom: 1rem;
+  }
+  aside.toc .brand .dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    box-shadow: 0 0 12px rgba(124,196,255,.6);
+  }
+  aside.toc .search {
+    width: 100%; padding: .5rem .7rem;
+    background: var(--panel-2); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 8px;
+    font-size: .9rem; outline: none;
+  }
+  aside.toc .search:focus { border-color: var(--accent); }
+
+  main {
+    padding: 2rem clamp(1rem, 4vw, 3rem);
+    max-width: 1100px;
+  }
+  header.hero {
+    border-radius: 14px;
+    padding: 1.6rem 1.8rem;
+    background:
+      radial-gradient(800px 200px at 0% 0%, rgba(124,196,255,.18), transparent 60%),
+      radial-gradient(800px 200px at 100% 100%, rgba(158,240,200,.14), transparent 60%),
+      var(--panel);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    margin-bottom: 1.5rem;
+  }
+  header.hero h1 {
+    margin: 0 0 .35rem;
+    font-size: clamp(1.5rem, 2.6vw, 2.2rem);
+    line-height: 1.15;
+  }
+  header.hero p { margin: .25rem 0; color: var(--muted); }
+  header.hero .pills {
+    display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .8rem;
+  }
+  .pill {
+    display: inline-block;
+    padding: .15rem .55rem;
+    font-size: .78rem;
+    border-radius: 999px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .pill.accent { color: var(--accent); border-color: rgba(124,196,255,.35); }
+  .pill.green { color: var(--accent-2); border-color: rgba(158,240,200,.35); }
+  .pill.warn { color: var(--warn); border-color: rgba(255,212,121,.35); }
+
+  section { margin: 2rem 0; }
+  section h2 {
+    font-size: 1.4rem;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: .5rem;
+    margin-bottom: 1rem;
+  }
+  section h3 {
+    font-size: 1.05rem;
+    margin: 1.4rem 0 .4rem;
+  }
+  p { margin: .5rem 0; }
+
+  details.card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: .65rem 1rem;
+    margin: .6rem 0;
+    box-shadow: var(--shadow);
+    transition: border-color .15s ease;
+  }
+  details.card[open] { border-color: rgba(124,196,255,.4); }
+  details.card summary {
+    cursor: pointer;
+    list-style: none;
+    font-weight: 600;
+    display: flex; align-items: center; gap: .6rem;
+    padding: .35rem 0;
+  }
+  details.card summary::-webkit-details-marker { display: none; }
+  details.card summary::before {
+    content: "▸";
+    color: var(--muted);
+    transition: transform .15s ease;
+    font-size: .8rem;
+  }
+  details.card[open] summary::before { transform: rotate(90deg); }
+  details.card .body { padding: .25rem 0 .65rem; }
+
+  code, kbd {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: .88em;
+  }
+  code.inline {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    padding: 0 .35em;
+    border-radius: 4px;
+  }
+  kbd {
+    background: var(--kbd-bg);
+    border: 1px solid var(--border);
+    border-bottom-width: 2px;
+    padding: 0 .4em;
+    border-radius: 4px;
+    font-size: .8em;
+  }
+  pre {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: .85rem 1rem;
+    overflow-x: auto;
+    font-size: .85rem;
+    line-height: 1.55;
+  }
+  pre code { color: var(--fg); }
+  .filepath {
+    color: var(--muted);
+    font-size: .82rem;
+    font-family: ui-monospace, monospace;
+    margin-bottom: .35rem;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+  th, td {
+    text-align: left;
+    padding: .55rem .8rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th { background: var(--panel-2); font-size: .85rem; color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: .8rem;
+  }
+  .tile {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: .9rem 1rem;
+    box-shadow: var(--shadow);
+  }
+  .tile h4 { margin: 0 0 .25rem; font-size: .98rem; }
+  .tile .why { color: var(--muted); font-size: .88rem; }
+
+  .callout {
+    border-left: 3px solid var(--accent);
+    background: var(--panel);
+    padding: .65rem .9rem;
+    border-radius: 0 8px 8px 0;
+    margin: .8rem 0;
+  }
+  .callout.warn { border-left-color: var(--warn); }
+  .callout.err { border-left-color: var(--err); }
+  .callout strong { display: block; margin-bottom: .15rem; }
+
+  footer {
+    color: var(--muted);
+    font-size: .85rem;
+    margin: 3rem 0 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .hidden { display: none !important; }
+
+  /* Subtle Python-like syntax tinting (no JS lexer; just classes) */
+  .kw { color: #c792ea; }
+  .str { color: #c3e88d; }
+  .com { color: #6a737d; font-style: italic; }
+  .fn { color: #82aaff; }
+  .num { color: #f78c6c; }
+  .deco { color: #ffcb6b; }
+</style>
+</head>
+<body>
+<div class="layout">
+
+<aside class="toc" id="toc">
+  <div class="brand"><span class="dot"></span> Zoom Trim Explainer</div>
+  <input class="search" id="tocSearch" type="search" placeholder="Filter sections…" aria-label="Filter sections">
+
+  <h2>Start here</h2>
+  <a href="#running-locally">Running locally</a>
+  <a href="#overview">Overview</a>
+  <a href="#architecture">Architecture at a glance</a>
+  <a href="#layout">Repo layout</a>
+
+  <h2>Python concepts</h2>
+  <a href="#typing">Type hints &amp; PEP 604</a>
+  <a href="#strenum">StrEnum</a>
+  <a href="#dataclasses-mapped">Mapped columns (SQLAlchemy 2)</a>
+  <a href="#pydantic">Pydantic v2 / Settings</a>
+  <a href="#contextvars">ContextVar &amp; correlation</a>
+  <a href="#asynccontextmanager">async context managers / lifespan</a>
+  <a href="#decorators">Decorators (retry, lru_cache, route)</a>
+  <a href="#generators">Iterators &amp; generators</a>
+  <a href="#strict-mode">Strict mypy / no-any</a>
+
+  <h2>Algorithms</h2>
+  <a href="#hmac">HMAC verify (timing-safe)</a>
+  <a href="#two-signatures">Two HMAC schemes side-by-side</a>
+  <a href="#crc">CRC challenge (Zoom URL validation)</a>
+  <a href="#backoff">Exponential backoff w/ jitter</a>
+  <a href="#paging">Cursor pagination (Zoom)</a>
+  <a href="#chunked">Chunked streaming download</a>
+  <a href="#atomic-move">Atomic finalize move</a>
+  <a href="#state-machine">State machine transitions</a>
+  <a href="#optimistic">Optimistic locking</a>
+  <a href="#idempotency">Idempotency strategy</a>
+
+  <h2>Data structures</h2>
+  <a href="#frozenset">frozenset (RBAC, transitions)</a>
+  <a href="#dict-of-frozenset">Matrix as dict-of-frozenset</a>
+  <a href="#jsonb">JSONB columns</a>
+  <a href="#ulid">ULID correlation IDs</a>
+  <a href="#redis-cache">Redis token cache</a>
+
+  <h2>Dependencies</h2>
+  <a href="#deps-runtime">Runtime</a>
+  <a href="#deps-dev">Dev / CI</a>
+  <a href="#deps-system">System (Docker)</a>
+
+  <h2>Cross-cutting</h2>
+  <a href="#dev-bypass">Dev-mode auth bypass</a>
+  <a href="#security">Security choices</a>
+  <a href="#observability">Observability</a>
+  <a href="#testing">Testing layers</a>
+
+  <h2>Meta</h2>
+  <a href="#updating">Keeping this doc in sync</a>
+</aside>
+
+<main>
+
+<header class="hero">
+  <h1>Zoom Trim — Codebase Explainer</h1>
+  <p>A guided tour of the Python concepts, algorithms, data structures, and dependencies in this scaffold. The pipeline pulls Zoom recordings by date range, removes silence, and emits trimmed videos to a local output directory.</p>
+  <p class="pill-row">
+    <span class="pills">
+      <span class="pill accent">Python 3.12</span>
+      <span class="pill accent">FastAPI</span>
+      <span class="pill accent">RQ + Redis</span>
+      <span class="pill accent">PostgreSQL 16</span>
+      <span class="pill green">auto-editor + ffmpeg</span>
+      <span class="pill green">Webhook + pull (hybrid)</span>
+      <span class="pill green">No cloud storage</span>
+      <span class="pill warn">PDPL / GDPR aware</span>
+    </span>
+  </p>
+</header>
+
+<section id="running-locally">
+<h2>Running locally — what you actually need</h2>
+<div class="grid">
+  <div class="tile"><h4>You need</h4><div class="why">Docker, a Zoom account with one S2S OAuth app (3 credentials), 10 minutes.</div></div>
+  <div class="tile"><h4>You don't need</h4><div class="why">A domain. SSO / Entra ID. AWS S3, SharePoint, or any cloud storage.</div></div>
+  <div class="tile"><h4>Webhook URL?</h4><div class="why">Use ngrok or Cloudflare Tunnel — both free, both give you an HTTPS URL pointing at <code class="inline">localhost:8080</code> that you paste into Zoom's Event Subscriptions tab. See <code class="inline">LOCAL_SETUP.md</code> Step 4.</div></div>
+  <div class="tile"><h4>Where output lives</h4><div class="why">A Docker volume mounted at <code class="inline">/var/lib/zoom-trim/output</code>. Bind-mount it to a host folder if you want files in (e.g.) <code class="inline">~/Movies/</code>.</div></div>
+  <div class="tile"><h4>How to see it work</h4><div class="why">Browser → <code class="inline">http://localhost:8080/admin/jobs</code>. The admin UI auto-logs you in (dev bypass — see below). Trigger a fetch via CLI or curl.</div></div>
+</div>
+<div class="callout">
+  <strong>Step-by-step walkthrough</strong>
+  See <code class="inline">LOCAL_SETUP.md</code> in the repo root. It's a no-ambiguity 10-minute path from fresh checkout to downloaded trimmed video.
+</div>
+</section>
+
+<section id="overview">
+<h2>Overview</h2>
+<p>Two ingest paths, one pipeline. Live recordings arrive via <strong>Zoom webhook</strong> (<code class="inline">POST /webhooks/zoom</code>) — Zoom POSTs <code class="inline">recording.completed</code> events to a public URL (use ngrok / Cloudflare Tunnel locally). Old recordings are picked up via <strong>backfill</strong> (<code class="inline">POST /jobs/fetch</code>) with a date range. Both paths insert into the same <code class="inline">jobs</code> table and enqueue to the same RQ worker, which downloads, runs <code class="inline">auto-editor</code>, and atomically moves the trimmed file into <code class="inline">OUTPUT_DIR</code>. The admin UI streams the result back via <code class="inline">GET /jobs/{id}/download</code>.</p>
+<p>Read this top-to-bottom on a first encounter, or jump straight to a concept via the sidebar. Every section ends with the <em>file path</em> where the pattern lives so you can hop into the source.</p>
+<div class="callout warn">
+  <strong>Recent evolution (2026-04-28)</strong>
+  Three-step pivot landed today: (1) the SharePoint/Graph upload step was removed — output is now a local file. (2) A date-range pull endpoint (<code class="inline">/jobs/fetch</code>) was added. (3) The Zoom webhook handler was reinstated, so live recordings auto-process and the pull endpoint is now a backfill safety net rather than the only ingest path. A dev-mode auth bypass also exists so the system runs without a tenant admin's help. If you read the doc and find a stale reference, that's a bug — please fix it (the memory rule mandates this doc stays in sync).
+</div>
+</section>
+
+<section id="architecture">
+<h2>Architecture at a glance</h2>
+<div class="grid">
+  <div class="tile"><h4>1a. Webhook (live)</h4><div class="why">Zoom POSTs <code class="inline">recording.completed</code> to <code class="inline">/webhooks/zoom</code>, signed with <code class="inline">x-zm-signature</code>. The first event Zoom ever sends is a CRC challenge — we respond inside 3 seconds.</div></div>
+  <div class="tile"><h4>1b. Fetch (backfill)</h4><div class="why">Caller POSTs <code class="inline">/jobs/fetch</code> with a date range, signed with <code class="inline">x-trigger-signature</code>. Pages through Zoom's recordings endpoint.</div></div>
+  <div class="tile"><h4>2. Enqueue</h4><div class="why">A <code class="inline">jobs</code> row per new <code class="inline">recording_uuid</code>; UNIQUE constraint dedups silently. Each is pushed to RQ.</div></div>
+  <div class="tile"><h4>3. Download</h4><div class="why">Worker resolves a fresh download URL via S2S OAuth and streams the MP4 to scratch with <code class="inline">Range</code>-based resume.</div></div>
+  <div class="tile"><h4>4. Trim</h4><div class="why"><code class="inline">auto-editor</code> removes silence using conservative defaults safe for medical content.</div></div>
+  <div class="tile"><h4>5. Finalize</h4><div class="why"><code class="inline">shutil.move</code> shifts the trimmed file from scratch to <code class="inline">OUTPUT_DIR</code>; <code class="inline">output_path</code> is recorded.</div></div>
+</div>
+</section>
+
+<section id="layout">
+<h2>Repo layout</h2>
+<pre><code><span class="com"># top-level</span>
+app/             <span class="com"># FastAPI service + RQ worker</span>
+  api/           <span class="com"># HTTP routes (webhooks, jobs, admin, health)</span>
+  auth/          <span class="com"># OIDC, HMAC, RBAC matrix</span>
+  db/            <span class="com"># SQLAlchemy session + Alembic migrations</span>
+  integrations/  <span class="com"># Zoom S2S, Graph, n8n notifier</span>
+  lib/           <span class="com"># typed errors</span>
+  models/        <span class="com"># Job, AuditEntry, User</span>
+  ui/            <span class="com"># Jinja2 admin pages + minimal CSS</span>
+  utils/         <span class="com"># correlation, secrets, disk guards</span>
+  workers/       <span class="com"># pipeline, download, trim, upload, runner</span>
+tests/           <span class="com"># unit + integration; conftest seeds env</span>
+ops/runbooks/    <span class="com"># operator handbook</span>
+infra/terraform/ <span class="com"># IaC placeholder</span>
+</code></pre>
+</section>
+
+<!-- ============== PYTHON CONCEPTS ============== -->
+<section id="typing">
+<h2>Python concepts</h2>
+
+<details class="card" open>
+  <summary>Type hints &amp; PEP 604 unions</summary>
+  <div class="body">
+    <p>Every public function is annotated. We use the modern PEP 604 <code class="inline">A | B</code> union syntax and <code class="inline">str | None</code> instead of <code class="inline">Optional[str]</code>. <code class="inline">mypy --strict</code> enforces it across <code class="inline">app/</code>.</p>
+    <pre><code><span class="kw">def</span> <span class="fn">free_bytes</span>(path: str | Path = settings.scratch_dir) -> <span class="kw">int</span>:
+    <span class="kw">return</span> shutil.disk_usage(<span class="fn">str</span>(path)).free</code></pre>
+    <div class="callout"><strong>Why</strong> Strict typing turns the type checker into a second reviewer. CLAUDE.md §13 forbids <code class="inline">Any</code> and bare <code class="inline">@ts-ignore</code>-style escape hatches.</div>
+    <p class="filepath">app/utils/disk.py · app/lib/errors.py · everywhere, really</p>
+  </div>
+</details>
+</section>
+
+<section id="strenum">
+<details class="card">
+  <summary><code class="inline">StrEnum</code> for status &amp; roles</summary>
+  <div class="body">
+    <p><code class="inline">StrEnum</code> (Python 3.11+) is a string-valued enum that serialises naturally to JSON and DB columns without manual <code class="inline">.value</code> calls.</p>
+    <pre><code><span class="kw">class</span> <span class="fn">JobStatus</span>(StrEnum):
+    PENDING = <span class="str">"pending"</span>
+    DOWNLOADING = <span class="str">"downloading"</span>
+    SUCCEEDED = <span class="str">"succeeded"</span>
+    FAILED = <span class="str">"failed"</span></code></pre>
+    <div class="callout"><strong>Why</strong> Compile-time exhaustiveness on transitions; the value <em>is</em> a string when crossing the wire (HTTP, DB, RQ).</div>
+    <p class="filepath">app/models/job.py · app/models/user.py · app/auth/rbac.py</p>
+  </div>
+</details>
+</section>
+
+<section id="dataclasses-mapped">
+<details class="card">
+  <summary>Mapped columns (SQLAlchemy 2.0 declarative)</summary>
+  <div class="body">
+    <p>SQLAlchemy 2 lets you describe ORM models like dataclasses with <code class="inline">Mapped[T]</code> and <code class="inline">mapped_column(...)</code>. The result is fully typed at the Python level <em>and</em> drives Alembic migrations.</p>
+    <pre><code><span class="kw">class</span> <span class="fn">Job</span>(Base):
+    __tablename__ = <span class="str">"jobs"</span>
+    id: Mapped[uuid.UUID] = <span class="fn">mapped_column</span>(UUID(as_uuid=<span class="kw">True</span>), primary_key=<span class="kw">True</span>)
+    status: Mapped[<span class="kw">str</span>] = <span class="fn">mapped_column</span>(Text, nullable=<span class="kw">False</span>)
+    source_event: Mapped[<span class="kw">dict</span>[<span class="kw">str</span>, Any]] = <span class="fn">mapped_column</span>(JSONB, nullable=<span class="kw">False</span>)</code></pre>
+    <div class="callout"><strong>Why</strong> No ORM magic strings — IDE autocomplete and mypy both see the column types. CLAUDE.md §13 mandates "no ORM" but pragmatically allows SQLAlchemy Core/2.0 mapping for type safety.</div>
+    <p class="filepath">app/models/job.py · app/models/audit.py · app/models/user.py</p>
+  </div>
+</details>
+</section>
+
+<section id="pydantic">
+<details class="card">
+  <summary>Pydantic v2 — settings &amp; request validation</summary>
+  <div class="body">
+    <p>Two roles in this codebase:</p>
+    <ol>
+      <li><strong>Configuration</strong>: <code class="inline">BaseSettings</code> loads env + .env, validates types, fails fast at import time.</li>
+      <li><strong>Request bodies</strong>: <code class="inline">BaseModel</code> validates inbound JSON before any logic runs.</li>
+    </ol>
+    <pre><code><span class="kw">class</span> <span class="fn">CreateJobRequest</span>(BaseModel):
+    recording_uuid: <span class="kw">str</span> = <span class="fn">Field</span>(min_length=<span class="num">1</span>, max_length=<span class="num">200</span>)
+    meeting_id: <span class="kw">str</span> = <span class="fn">Field</span>(min_length=<span class="num">1</span>, max_length=<span class="num">64</span>)
+    source_event: <span class="kw">dict</span>[<span class="kw">str</span>, Any]</code></pre>
+    <div class="callout"><strong>Why</strong> Boundary validation is non-negotiable: a malformed <code class="inline">recording_uuid</code> would corrupt our idempotency key. Pydantic returns a 422 before our code is reached.</div>
+    <p class="filepath">app/config.py · app/api/jobs.py</p>
+  </div>
+</details>
+</section>
+
+<section id="contextvars">
+<details class="card">
+  <summary><code class="inline">ContextVar</code> — async-safe correlation IDs</summary>
+  <div class="body">
+    <p>Every webhook gets a ULID correlation ID. We need it threaded through every log line in the request — but FastAPI is async, and threadlocals don't survive <code class="inline">await</code>. <code class="inline">contextvars.ContextVar</code> does.</p>
+    <pre><code>_correlation_id: ContextVar[<span class="kw">str</span> | <span class="kw">None</span>] = <span class="fn">ContextVar</span>(<span class="str">"correlation_id"</span>, default=<span class="kw">None</span>)
+
+<span class="kw">def</span> <span class="fn">get_correlation_id</span>() -> <span class="kw">str</span> | <span class="kw">None</span>:
+    <span class="kw">return</span> _correlation_id.<span class="fn">get</span>()</code></pre>
+    <div class="callout"><strong>Why</strong> One operator search key (<code class="inline">correlation_id="01HW…"</code>) finds every log line for a given recording, end to end. CLAUDE.md §8.2.</div>
+    <p class="filepath">app/utils/correlation.py · app/logging_config.py</p>
+  </div>
+</details>
+</section>
+
+<section id="asynccontextmanager">
+<details class="card">
+  <summary>Async context managers &amp; FastAPI lifespan</summary>
+  <div class="body">
+    <p>Setup/teardown that must run exactly once per process — like configuring logging — uses <code class="inline">@asynccontextmanager</code> with FastAPI's <code class="inline">lifespan</code> hook. Sync DB sessions use the classic <code class="inline">@contextmanager</code> pattern.</p>
+    <pre><code><span class="deco">@asynccontextmanager</span>
+<span class="kw">async def</span> <span class="fn">lifespan</span>(_: FastAPI) -> AsyncIterator[<span class="kw">None</span>]:
+    <span class="fn">configure_logging</span>()
+    log.<span class="fn">info</span>(<span class="str">"app.startup"</span>, version=__version__)
+    <span class="kw">yield</span>
+    log.<span class="fn">info</span>(<span class="str">"app.shutdown"</span>)</code></pre>
+    <div class="callout"><strong>Why</strong> The <code class="inline">yield</code>-based pattern is symmetric (you see startup and shutdown in one place) and exception-safe (the post-<code class="inline">yield</code> code runs even if a request crashes).</div>
+    <p class="filepath">app/main.py · app/db/session.py</p>
+  </div>
+</details>
+</section>
+
+<section id="decorators">
+<details class="card">
+  <summary>Decorators in active use</summary>
+  <div class="body">
+    <table>
+      <thead><tr><th>Decorator</th><th>Where</th><th>Why</th></tr></thead>
+      <tbody>
+        <tr><td><code class="inline">@retry(stop=…, wait=…)</code> (tenacity)</td><td><code class="inline">workers/download.py</code>, <code class="inline">workers/upload.py</code></td><td>Exponential backoff for flaky external calls without hand-rolling sleep loops.</td></tr>
+        <tr><td><code class="inline">@lru_cache</code></td><td><code class="inline">app/config.py</code>, <code class="inline">app/utils/secrets.py</code></td><td>Singleton settings + secret-fetch memoization without a DI framework.</td></tr>
+        <tr><td><code class="inline">@router.post(…)</code> / <code class="inline">@app.exception_handler(…)</code></td><td><code class="inline">app/api/*.py</code>, <code class="inline">app/main.py</code></td><td>FastAPI route registration; declarative error mapping for typed errors.</td></tr>
+        <tr><td><code class="inline">Depends(…)</code></td><td>Most route signatures</td><td>FastAPI's DI: pulls in <code class="inline">require_n8n_hmac</code> or RBAC checks before the handler runs.</td></tr>
+      </tbody>
+    </table>
+    <div class="callout warn"><strong>Watch</strong> Don't decorate functions that need to be picklable for RQ with stateful wrappers. Keep worker entrypoints (<code class="inline">run_pipeline</code>, etc.) plain.</div>
+  </div>
+</details>
+</section>
+
+<section id="generators">
+<details class="card">
+  <summary>Iterators, generators, and streams</summary>
+  <div class="body">
+    <p>Two places we deliberately avoid loading whole files into memory:</p>
+    <ol>
+      <li><strong>Download</strong>: <code class="inline">httpx.Client.stream</code> + <code class="inline">resp.iter_bytes(CHUNK_BYTES)</code> writes chunks to disk as they arrive.</li>
+      <li><strong>Upload</strong>: <code class="inline">f.read(CHUNK_BYTES)</code> in a loop produces 3.2&nbsp;MiB blocks for Graph's chunked-upload endpoint (which requires 320&nbsp;KiB alignment).</li>
+    </ol>
+    <pre><code><span class="kw">with</span> client.<span class="fn">stream</span>(<span class="str">"GET"</span>, url, headers=headers) <span class="kw">as</span> resp:
+    <span class="kw">with</span> dest.<span class="fn">open</span>(mode) <span class="kw">as</span> f:
+        <span class="kw">for</span> chunk <span class="kw">in</span> resp.<span class="fn">iter_bytes</span>(CHUNK_BYTES):
+            f.<span class="fn">write</span>(chunk)</code></pre>
+    <div class="callout"><strong>Why</strong> Recordings can be 20&nbsp;GB. Loading them into RAM would OOM the worker before the first chunk hit disk.</div>
+    <p class="filepath">app/workers/download.py · app/workers/upload.py</p>
+  </div>
+</details>
+</section>
+
+<section id="strict-mode">
+<details class="card">
+  <summary>Strict mypy &amp; no <code class="inline">Any</code></summary>
+  <div class="body">
+    <p><code class="inline">pyproject.toml</code> sets <code class="inline">strict = true</code>, <code class="inline">disallow_untyped_defs = true</code>, and <code class="inline">warn_unused_ignores = true</code>. Third-party libs without stubs (e.g. <code class="inline">auto_editor</code>) get a narrow override; we don't blanket-ignore.</p>
+    <div class="callout"><strong>Why</strong> Most production bugs in pipelines are shape mismatches (a <code class="inline">str | None</code> where a <code class="inline">str</code> was assumed). Strict mode catches those before tests run.</div>
+    <p class="filepath">pyproject.toml [tool.mypy]</p>
+  </div>
+</details>
+</section>
+
+<!-- ============== ALGORITHMS ============== -->
+<section id="hmac">
+<h2>Algorithms</h2>
+
+<details class="card" open>
+  <summary>HMAC verification (timing-safe)</summary>
+  <div class="body">
+    <p>Every headless call to <code class="inline">/jobs/fetch</code> carries <code class="inline">x-trigger-timestamp</code> and <code class="inline">x-trigger-signature</code>. The signature is <code class="inline">HMAC-SHA256(secret, "{ts}.{body}")</code>. We require the timestamp to be within a 5-minute window and use <code class="inline">hmac.compare_digest</code> for the comparison.</p>
+    <pre><code><span class="kw">def</span> <span class="fn">verify_trigger_signature</span>(timestamp: <span class="kw">str</span>, body: <span class="kw">bytes</span>, signature: <span class="kw">str</span>) -> <span class="kw">None</span>:
+    drift = <span class="fn">abs</span>(time.<span class="fn">time</span>() - <span class="fn">int</span>(timestamp))
+    <span class="kw">if</span> drift &gt; REPLAY_WINDOW_SECONDS:
+        <span class="kw">raise</span> <span class="fn">HmacError</span>(...)
+    expected = <span class="fn">_sign</span>(secret, timestamp, body)
+    <span class="kw">if not</span> hmac.<span class="fn">compare_digest</span>(expected, signature):
+        <span class="kw">raise</span> <span class="fn">HmacError</span>(...)</code></pre>
+    <div class="callout err"><strong>Don't</strong> use <code class="inline">==</code> here. <code class="inline">compare_digest</code> takes constant time regardless of where the strings differ — preventing remote timing attacks.</div>
+    <p class="filepath">app/auth/api_keys.py · tested in tests/unit/test_hmac.py</p>
+  </div>
+</details>
+</section>
+
+<section id="two-signatures">
+<details class="card">
+  <summary>Two HMAC schemes side-by-side</summary>
+  <div class="body">
+    <p>The codebase verifies two completely different signatures, on two different endpoints, with two different secrets. They never share code — confusing them would be a security bug.</p>
+    <table>
+      <thead><tr><th></th><th>Trigger HMAC</th><th>Zoom Webhook HMAC</th></tr></thead>
+      <tbody>
+        <tr><td>Endpoint</td><td><code class="inline">POST /jobs/fetch</code></td><td><code class="inline">POST /webhooks/zoom</code></td></tr>
+        <tr><td>Secret</td><td><code class="inline">TRIGGER_HMAC_SECRET</code></td><td><code class="inline">ZOOM_WEBHOOK_SECRET_TOKEN</code></td></tr>
+        <tr><td>Headers</td><td><code class="inline">x-trigger-timestamp</code> + <code class="inline">x-trigger-signature</code></td><td><code class="inline">x-zm-request-timestamp</code> + <code class="inline">x-zm-signature</code></td></tr>
+        <tr><td>Signed message</td><td><code class="inline">"{ts}.{body}"</code></td><td><code class="inline">"v0:{ts}:{body}"</code></td></tr>
+        <tr><td>Signature format</td><td><code class="inline">hex</code></td><td><code class="inline">"v0=" + hex</code></td></tr>
+        <tr><td>Implements</td><td>Our own scheme — caller signs with our secret.</td><td>Zoom's documented scheme — Zoom signs with the secret it generated for us.</td></tr>
+        <tr><td>Code</td><td><code class="inline">app/auth/api_keys.py</code></td><td><code class="inline">app/auth/zoom_webhook.py</code></td></tr>
+      </tbody>
+    </table>
+    <div class="callout"><strong>Why keep them separate</strong> Symmetry is tempting (just rename the headers, share the verifier). But Zoom's wire format is fixed — if we shared code and Zoom changed their scheme, we'd have to fork it anyway. Better to keep the two paths visibly distinct.</div>
+  </div>
+</details>
+</section>
+
+<section id="crc">
+<details class="card">
+  <summary>CRC challenge (Zoom URL validation)</summary>
+  <div class="body">
+    <p>When you register a webhook URL with Zoom, Zoom POSTs an <code class="inline">endpoint.url_validation</code> event with a random <code class="inline">plainToken</code>. We must respond <strong>within 3 seconds</strong> with that token plus its HMAC. Zoom checks the HMAC against its own copy of the secret and decides whether to trust us.</p>
+    <pre><code><span class="kw">def</span> <span class="fn">url_validation_response</span>(plain_token: <span class="kw">str</span>) -> <span class="kw">dict</span>[<span class="kw">str</span>, <span class="kw">str</span>]:
+    secret = settings.zoom_webhook_secret_token.<span class="fn">get_secret_value</span>().encode()
+    encrypted = hmac.<span class="fn">new</span>(secret, plain_token.encode(), hashlib.sha256).hexdigest()
+    <span class="kw">return</span> {<span class="str">"plainToken"</span>: plain_token, <span class="str">"encryptedToken"</span>: encrypted}</code></pre>
+    <div class="callout warn"><strong>Note</strong> The CRC event is the <em>only</em> Zoom event without a signature header — by design. It's how Zoom verifies <em>us</em>, not the other way around. Our handler short-circuits before signature verification when the event type is <code class="inline">endpoint.url_validation</code>.</div>
+    <p class="filepath">app/auth/zoom_webhook.py · app/api/webhooks.py · tested in tests/integration/test_zoom_webhook.py</p>
+  </div>
+</details>
+</section>
+
+<section id="backoff">
+<details class="card">
+  <summary>Exponential backoff w/ jitter (tenacity)</summary>
+  <div class="body">
+    <p>Both download and upload retry transient failures. Backoff doubles each attempt up to a ceiling. Tenacity's <code class="inline">wait_exponential</code> handles the math; we just declare the policy.</p>
+    <pre><code><span class="deco">@retry</span>(stop=<span class="fn">stop_after_attempt</span>(<span class="num">5</span>),
+       wait=<span class="fn">wait_exponential</span>(multiplier=<span class="num">1</span>, min=<span class="num">1</span>, max=<span class="num">16</span>))
+<span class="kw">def</span> <span class="fn">_download_with_resume</span>(...): ...</code></pre>
+    <div class="callout"><strong>Why</strong> A naive <code class="inline">while True: try…</code> loop without backoff turns one flaky API into a self-inflicted DDoS. Tenacity also lets us cap total attempts so failures don't loop forever.</div>
+    <p class="filepath">app/workers/download.py · app/workers/upload.py</p>
+  </div>
+</details>
+</section>
+
+<section id="paging">
+<details class="card">
+  <summary>Cursor pagination (Zoom <code class="inline">next_page_token</code>)</summary>
+  <div class="body">
+    <p>Zoom's recordings endpoint returns at most 300 records per page with a <code class="inline">next_page_token</code>. We expose results to callers as a Python <em>generator</em> — pages are fetched lazily as the consumer iterates, so a 5,000-recording month doesn't sit fully in memory.</p>
+    <pre><code><span class="kw">def</span> <span class="fn">list_recordings</span>(from_date, to_date, user_id=<span class="str">"me"</span>) -> Iterator[<span class="kw">dict</span>]:
+    page_token: <span class="kw">str</span> | <span class="kw">None</span> = <span class="kw">None</span>
+    <span class="kw">while</span> <span class="kw">True</span>:
+        params = {<span class="str">"from"</span>: from_date.isoformat(), <span class="str">"to"</span>: to_date.isoformat(), ...}
+        <span class="kw">if</span> page_token: params[<span class="str">"next_page_token"</span>] = page_token
+        body = client.<span class="fn">get</span>(...).<span class="fn">json</span>()
+        <span class="kw">for</span> meeting <span class="kw">in</span> body.<span class="fn">get</span>(<span class="str">"meetings"</span>, []):
+            <span class="kw">yield from</span> <span class="fn">_select_preferred_files</span>(meeting)
+        page_token = body.<span class="fn">get</span>(<span class="str">"next_page_token"</span>) <span class="kw">or</span> <span class="kw">None</span>
+        <span class="kw">if not</span> page_token: <span class="kw">break</span></code></pre>
+    <div class="callout"><strong>Why a generator</strong> The fetch service inserts and enqueues per recording. If the user cancels mid-run, we don't lose the work that's already in the DB.</div>
+    <p class="filepath">app/integrations/zoom.py · app/services/fetch_batch.py</p>
+  </div>
+</details>
+</section>
+
+<section id="chunked">
+<details class="card">
+  <summary>Chunked streaming download (resumable)</summary>
+  <div class="body">
+    <p>Recordings can be 20&nbsp;GB. We use <code class="inline">httpx.Client.stream</code> + <code class="inline">resp.iter_bytes</code> to write to disk as bytes arrive, and <code class="inline">Range</code> headers to resume after a partial fetch.</p>
+    <pre><code><span class="kw">if</span> dest.<span class="fn">exists</span>():
+    headers[<span class="str">"Range"</span>] = <span class="str">f"bytes=</span>{dest.<span class="fn">stat</span>().st_size}<span class="str">-"</span>
+<span class="kw">with</span> client.<span class="fn">stream</span>(<span class="str">"GET"</span>, url, headers=headers) <span class="kw">as</span> resp:
+    <span class="kw">with</span> dest.<span class="fn">open</span>(<span class="str">"ab" if start else "wb"</span>) <span class="kw">as</span> f:
+        <span class="kw">for</span> chunk <span class="kw">in</span> resp.<span class="fn">iter_bytes</span>(CHUNK_BYTES):
+            f.<span class="fn">write</span>(chunk)</code></pre>
+    <p class="filepath">app/workers/download.py</p>
+  </div>
+</details>
+</section>
+
+<section id="atomic-move">
+<details class="card">
+  <summary>Atomic finalize move (<code class="inline">shutil.move</code>)</summary>
+  <div class="body">
+    <p>The deliverable is the trimmed file at <code class="inline">OUTPUT_DIR/{name}.mp4</code>. <code class="inline">shutil.move</code> is a rename when source + dest share a filesystem (atomic) and a copy-then-unlink otherwise. Either way, no concurrent reader ever sees a partial file at the destination — readers either see the old file (still in scratch) or the new one (fully written in output).</p>
+    <pre><code>shutil.<span class="fn">move</span>(<span class="fn">str</span>(scratch), <span class="fn">str</span>(dest))
+job.output_path = <span class="fn">str</span>(dest)        <span class="com"># recorded only after move succeeds</span>
+job.output_bytes = dest.<span class="fn">stat</span>().st_size</code></pre>
+    <div class="callout"><strong>Why we record after</strong> Writing <code class="inline">output_path</code> before the move would let <code class="inline">/jobs/{id}/download</code> 404 in the gap. Order matters.</div>
+    <p class="filepath">app/workers/finalize.py</p>
+  </div>
+</details>
+</section>
+
+<section id="state-machine">
+<details class="card">
+  <summary>State-machine transitions (forward-only)</summary>
+  <div class="body">
+    <p>Job lifecycle is a strict DAG. Each transition checks the current status before writing — invalid transitions raise rather than corrupt.</p>
+    <pre><code>VALID_TRANSITIONS: <span class="kw">dict</span>[JobStatus, <span class="fn">frozenset</span>[JobStatus]] = {
+    JobStatus.PENDING:     <span class="fn">frozenset</span>({JobStatus.DOWNLOADING, JobStatus.FAILED, ...}),
+    JobStatus.DOWNLOADING: <span class="fn">frozenset</span>({JobStatus.TRIMMING, JobStatus.FAILED}),
+    JobStatus.TRIMMING:    <span class="fn">frozenset</span>({JobStatus.UPLOADING, JobStatus.FAILED}),
+    JobStatus.UPLOADING:   <span class="fn">frozenset</span>({JobStatus.SUCCEEDED, JobStatus.FAILED}),
+    ...
+}</code></pre>
+    <div class="callout"><strong>Why</strong> Backwards transitions (<code class="inline">UPLOADING → DOWNLOADING</code>) would mean re-paying the cost of a 30-min download. RQ retries happen <em>within</em> a state, not by going backwards.</div>
+    <p class="filepath">app/models/job.py · app/workers/pipeline.py · tests/unit/test_state_machine.py</p>
+  </div>
+</details>
+</section>
+
+<section id="optimistic">
+<details class="card">
+  <summary>Optimistic locking on jobs</summary>
+  <div class="body">
+    <p>The <code class="inline">jobs</code> table has a <code class="inline">version</code> column. When two operators try to retry the same job, the second update fails because the version they read no longer matches.</p>
+    <div class="callout"><strong>Why</strong> Avoids row-level pessimistic locks (which block the worker) while still preventing lost updates. CLAUDE.md §9.5.</div>
+  </div>
+</details>
+</section>
+
+<section id="idempotency">
+<details class="card">
+  <summary>Idempotency at three layers</summary>
+  <div class="body">
+    <table>
+      <thead><tr><th>Layer</th><th>Defence</th></tr></thead>
+      <tbody>
+        <tr><td>Repeated <code class="inline">/jobs/fetch</code> on the same range</td><td>UNIQUE constraint on <code class="inline">recording_uuid</code>; duplicate inserts roll back, counted as <code class="inline">skipped_duplicate</code>.</td></tr>
+        <tr><td>Status check per stage</td><td>Every worker stage no-ops if status is past its expected start.</td></tr>
+        <tr><td>Resumable downloads</td><td><code class="inline">Range: bytes=N-</code> means an interrupted fetch continues, not restarts.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</details>
+</section>
+
+<!-- ============== DATA STRUCTURES ============== -->
+<section id="frozenset">
+<h2>Data structures</h2>
+
+<details class="card" open>
+  <summary><code class="inline">frozenset</code> for immutable membership tests</summary>
+  <div class="body">
+    <p>Used for terminal-status sets and redaction key lists. <code class="inline">frozenset</code> is hashable, immutable, and gives O(1) <code class="inline">in</code> checks — perfect for compile-time-fixed lookup tables.</p>
+    <pre><code>TERMINAL_STATUSES: <span class="fn">frozenset</span>[JobStatus] = <span class="fn">frozenset</span>({
+    JobStatus.SUCCEEDED, JobStatus.FAILED, ...
+})
+LOGGING_REDACT_KEYS: <span class="fn">frozenset</span>[<span class="kw">str</span>] = <span class="fn">frozenset</span>({<span class="str">"authorization"</span>, <span class="str">"download_token"</span>, ...})</code></pre>
+    <p class="filepath">app/models/job.py · app/logging_config.py</p>
+  </div>
+</details>
+</section>
+
+<section id="dict-of-frozenset">
+<details class="card">
+  <summary>RBAC matrix as <code class="inline">dict[Action, frozenset[Role]]</code></summary>
+  <div class="body">
+    <p>The CLAUDE.md §7.1 permission table is encoded literally — one row per action, value is the set of roles that may perform it. The check is a single-line comprehension.</p>
+    <pre><code><span class="kw">def</span> <span class="fn">can</span>(roles: <span class="kw">list</span>[Role], action: Action) -> <span class="kw">bool</span>:
+    <span class="kw">return</span> <span class="fn">any</span>(r <span class="kw">in</span> _MATRIX[action] <span class="kw">for</span> r <span class="kw">in</span> roles)</code></pre>
+    <div class="callout"><strong>Why</strong> The data structure mirrors the spec table 1-to-1; a reviewer can diff the matrix against the doc visually. Tests cover every cell.</div>
+    <p class="filepath">app/auth/rbac.py · tests/unit/test_rbac.py</p>
+  </div>
+</details>
+</section>
+
+<section id="jsonb">
+<details class="card">
+  <summary>Postgres JSONB columns</summary>
+  <div class="body">
+    <p><code class="inline">jobs.source_event</code> stores the full Zoom webhook payload verbatim, and <code class="inline">audit_log.before_state</code> / <code class="inline">after_state</code> capture diffs. JSONB is indexed, queryable, and avoids schema thrash for source-of-record blobs.</p>
+    <div class="callout"><strong>Why</strong> Zoom's payload schema can change. Freezing it as JSONB at receipt time is forensically valuable when something fails three weeks later.</div>
+    <p class="filepath">app/db/migrations/versions/0001_init.py</p>
+  </div>
+</details>
+</section>
+
+<section id="ulid">
+<details class="card">
+  <summary>ULID correlation IDs</summary>
+  <div class="body">
+    <p>ULIDs sort lexicographically by time and are URL-safe. Unlike UUIDv4, you can scan a log file and read events in order without parsing timestamps.</p>
+    <p class="filepath">app/utils/correlation.py</p>
+  </div>
+</details>
+</section>
+
+<section id="redis-cache">
+<details class="card">
+  <summary>Redis as cache + queue + rate limiter</summary>
+  <div class="body">
+    <p>Two concurrent uses of one Redis:</p>
+    <ul>
+      <li><strong>RQ queue</strong> — <code class="inline">zoom-trim</code> queue with one worker per CPU-1.</li>
+      <li><strong>Token cache</strong> — <code class="inline">SET ... EX (ttl-60s)</code> for the Zoom S2S access token.</li>
+    </ul>
+    <div class="callout warn"><strong>Security</strong> Bearer tokens live <em>only</em> in Redis with TTL — never on disk, never in Postgres. Per-recording <code class="inline">download_token</code> values from Zoom are never persisted at all; we re-resolve a fresh download URL at job start.</div>
+    <p class="filepath">app/integrations/zoom.py · app/workers/runner.py</p>
+  </div>
+</details>
+</section>
+
+<!-- ============== DEPENDENCIES ============== -->
+<section id="deps-runtime">
+<h2>Dependencies — runtime</h2>
+<div class="grid">
+  <div class="tile"><h4>fastapi</h4><div class="why">Type-safe async web framework. Pydantic-driven request validation; native OpenAPI for free.</div></div>
+  <div class="tile"><h4>uvicorn[standard]</h4><div class="why">ASGI server with httptools/uvloop optimisations. The "standard" extras add C accelerators.</div></div>
+  <div class="tile"><h4>pydantic / pydantic-settings</h4><div class="why">Validation at every boundary (HTTP, env, callbacks). v2 is faster (Rust core) and stricter than v1.</div></div>
+  <div class="tile"><h4>sqlalchemy 2.x</h4><div class="why">Typed Mapped[…] columns. Power without the dynamic-attribute footguns of older versions.</div></div>
+  <div class="tile"><h4>alembic</h4><div class="why">Forward-only migration scripts. We don't autogen blindly — every migration is reviewed.</div></div>
+  <div class="tile"><h4>psycopg[binary]</h4><div class="why">psycopg 3 — async-capable, faster than psycopg2, ships its own libpq binary so the image stays slim.</div></div>
+  <div class="tile"><h4>redis</h4><div class="why">Client for the broker/cache. Sync API matches our worker model; we don't need pubsub or Streams here.</div></div>
+  <div class="tile"><h4>rq</h4><div class="why">Simpler than Celery for our throughput. One queue, plain Python functions, easy debugging.</div></div>
+  <div class="tile"><h4>httpx</h4><div class="why">Modern HTTP client with explicit timeouts (Node's default is infinity — that's wrong). Streaming + connection pooling.</div></div>
+  <div class="tile"><h4>structlog</h4><div class="why">Native JSON logging with custom processors — that's where redaction lives.</div></div>
+  <div class="tile"><h4>tenacity</h4><div class="why">Retry policies as decorators. Exponential backoff without hand-rolling sleep loops.</div></div>
+  <div class="tile"><h4>authlib</h4><div class="why">Battle-tested OIDC flow against Entra ID. Don't roll your own OAuth.</div></div>
+  <div class="tile"><h4>itsdangerous</h4><div class="why">Backs Starlette's signed-session cookie. Cryptographic message signing.</div></div>
+  <div class="tile"><h4>jinja2</h4><div class="why">Server-rendered HTMX UI. Auto-escaping; no inline JS surface to audit.</div></div>
+  <div class="tile"><h4>auto-editor</h4><div class="why">The actual silence-removal engine. Pinned to <code class="inline">25.3.1</code> + <code class="inline">av==13.1.0</code>, installed in <em>two</em> pip steps in the Dockerfile: <code class="inline">av==13.1.0</code> via the lock file, then <code class="inline">auto-editor --no-deps</code>. Reason: auto-editor's PyPI metadata declares a <code class="inline">pyav</code> dependency, but <code class="inline">pyav</code> isn't published to PyPI under that name — only <code class="inline">av</code> is. Both import as the <code class="inline">av</code> module, so it works at runtime. <code class="inline">av==14.x</code> requires source builds (no aarch64 wheels) so we stay on 13.1.0. Upgrading requires a regression-fixture pass per <code class="inline">ops/runbooks/auto-editor-upgrade.md</code>.</div></div>
+  <div class="tile"><h4>boto3</h4><div class="why">AWS Secrets Manager fetcher. Only used in production; dev resolves from .env.</div></div>
+  <div class="tile"><h4>ulid-py</h4><div class="why">Time-sortable correlation IDs. Searchable by time range without parsing timestamps.</div></div>
+  <div class="tile"><h4>opentelemetry-*</h4><div class="why">Distributed tracing hooks. Exporter is wired only when an OTLP endpoint is configured.</div></div>
+  <div class="tile"><h4>prometheus-client</h4><div class="why">Metrics surface at <code class="inline">/metrics</code>. No PII in metric labels.</div></div>
+  <div class="tile"><h4>python-multipart</h4><div class="why">FastAPI form parsing for the admin UI. Required by Starlette for <code class="inline">request.form()</code>.</div></div>
+</div>
+<div class="callout"><strong>What we no longer need</strong> The previous version pulled in Microsoft Graph chunked-upload code. Removing the SharePoint integration also removed: Graph site/drive resolution, upload-session lifecycle, and the dataLocationCode allow-list. <code class="inline">httpx</code>, <code class="inline">redis</code>, and <code class="inline">tenacity</code> remain because the Zoom path uses them.</div>
+</section>
+
+<section id="deps-dev">
+<h2>Dependencies — dev / CI</h2>
+<div class="grid">
+  <div class="tile"><h4>pytest, pytest-cov, pytest-asyncio</h4><div class="why">Test runner + coverage gate (≥80%) + async fixture support.</div></div>
+  <div class="tile"><h4>respx</h4><div class="why">httpx-native HTTP mocking. Cleaner than monkeypatching.</div></div>
+  <div class="tile"><h4>ruff</h4><div class="why">Lint + format in one Rust binary. Fast enough to run pre-commit + CI without complaints.</div></div>
+  <div class="tile"><h4>mypy</h4><div class="why">Strict type checking across <code class="inline">app/</code>. Second reviewer for free.</div></div>
+  <div class="tile"><h4>bandit</h4><div class="why">SAST for common Python security mistakes (assert in prod, weak crypto, shell injection).</div></div>
+  <div class="tile"><h4>pip-audit</h4><div class="why">Dependency CVE scanner. CI fails on HIGH/CRITICAL.</div></div>
+  <div class="tile"><h4>detect-secrets</h4><div class="why">Pre-commit guard against accidental secret commits. Baseline tracked in repo.</div></div>
+  <div class="tile"><h4>pre-commit</h4><div class="why">Runs the linters/formatters/scanners locally before they fail CI.</div></div>
+  <div class="tile"><h4>types-redis</h4><div class="why">Type stubs for the redis client so mypy doesn't lose track at the boundary.</div></div>
+</div>
+</section>
+
+<section id="deps-system">
+<h2>Dependencies — system (Docker)</h2>
+<table>
+  <thead><tr><th>Package</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td><code class="inline">python:3.12-slim</code></td><td>Minimal base. Pinned by digest in CI; rebuilt weekly to absorb base CVEs.</td></tr>
+    <tr><td><code class="inline">ffmpeg</code></td><td>auto-editor's underlying engine, plus our own ffprobe sanity checks pre-trim.</td></tr>
+    <tr><td><code class="inline">tini</code></td><td>PID 1 reaper. Without it, child-process zombies accumulate inside the container.</td></tr>
+    <tr><td><code class="inline">ca-certificates</code></td><td>TLS to Zoom, Graph, AWS. Slim images don't ship them by default.</td></tr>
+  </tbody>
+</table>
+</section>
+
+<!-- ============== CROSS-CUTTING ============== -->
+<section id="dev-bypass">
+<h2>Dev-mode auth bypass</h2>
+<p>To make the system runnable without a tenant admin's help, the codebase has a single, narrowly-scoped bypass: when <em>all three</em> of these conditions hold, OIDC and HMAC checks are skipped:</p>
+<ol>
+  <li><code class="inline">APP_ENV=development</code></li>
+  <li><code class="inline">OIDC_CLIENT_ID</code> is unset</li>
+  <li><code class="inline">TRIGGER_HMAC_SECRET == "dev-no-auth"</code> (the placeholder)</li>
+</ol>
+<p>When active, two things happen:</p>
+<ul>
+  <li><strong>Admin UI</strong>: <code class="inline">current_principal</code> returns a synthetic dev user with all four roles. <code class="inline">/admin/jobs</code> just works.</li>
+  <li><strong>Trigger endpoint</strong>: <code class="inline">require_trigger_hmac</code> early-returns if the timestamp/signature headers are missing. <code class="inline">curl</code> works without signing.</li>
+</ul>
+<pre><code><span class="com"># app/config.py</span>
+<span class="deco">@property</span>
+<span class="kw">def</span> <span class="fn">dev_auth_bypass</span>(<span class="kw">self</span>) -> <span class="kw">bool</span>:
+    <span class="kw">return</span> <span class="kw">self</span>.is_development \
+       <span class="kw">and not</span> <span class="kw">self</span>.oidc_configured \
+       <span class="kw">and not</span> <span class="kw">self</span>.hmac_configured</code></pre>
+<div class="callout err">
+  <strong>Production guard</strong>
+  <code class="inline">validate_consistency()</code> refuses to start the process if <code class="inline">APP_ENV</code> is staging or production with OIDC or HMAC missing. There is no path where the bypass leaks into a real environment.
+</div>
+<p class="filepath">app/config.py · app/auth/api_keys.py · app/auth/rbac.py · app/api/admin.py</p>
+</section>
+
+<section id="security">
+<h2>Security choices worth highlighting</h2>
+<ul>
+  <li><strong>Two HMAC schemes, never confused</strong> — <code class="inline">/jobs/fetch</code> with our own <code class="inline">TRIGGER_HMAC_SECRET</code>, <code class="inline">/webhooks/zoom</code> with Zoom's <code class="inline">ZOOM_WEBHOOK_SECRET_TOKEN</code>. Both with 5-min replay windows. Both timing-safe.</li>
+  <li><strong>UNIQUE on <code class="inline">recording_uuid</code></strong> — replay-safe by construction; whether the duplicate comes from a Zoom retry or a re-run of <code class="inline">/jobs/fetch</code>, the second insert silently rolls back.</li>
+  <li><strong>CRC challenge handled inline</strong> — the unsigned <code class="inline">endpoint.url_validation</code> event is responded to <em>before</em> signature verification, since it has no signature header by design.</li>
+  <li><strong>Audit log INSERT-only at the DB role level</strong> — even our own worker can't UPDATE/DELETE it.</li>
+  <li><strong>Scratch + output volumes LUKS-encrypted</strong> — recordings on disk are at-rest encrypted.</li>
+  <li><strong>Download tokens never persisted</strong> — Zoom's per-recording <code class="inline">download_token</code> is short-lived; we resolve a fresh URL at job start each time.</li>
+  <li><strong>Log redaction</strong> — secret-bearing keys are scrubbed in a structlog processor; tested with a known-secret canary.</li>
+</ul>
+</section>
+
+<section id="observability">
+<h2>Observability layers</h2>
+<table>
+  <thead><tr><th>Layer</th><th>What it answers</th></tr></thead>
+  <tbody>
+    <tr><td>Application logs (JSON)</td><td>"What happened in this run?" Search by <code class="inline">correlation_id</code>.</td></tr>
+    <tr><td>Audit log (Postgres)</td><td>"Who did what to which job?" 7-year retention, immutable.</td></tr>
+    <tr><td>OpenTelemetry traces</td><td>"Where did time go in this request?" Cross-service span propagation.</td></tr>
+    <tr><td>Prometheus metrics</td><td>"How is the system behaving in aggregate?" SLO dashboards.</td></tr>
+    <tr><td>RQ dashboard</td><td>"What jobs are running, queued, failed right now?"</td></tr>
+  </tbody>
+</table>
+</section>
+
+<section id="testing">
+<h2>Testing layers</h2>
+<table>
+  <thead><tr><th>Layer</th><th>What it covers</th><th>Where</th></tr></thead>
+  <tbody>
+    <tr><td>Unit</td><td>Pure functions: RBAC matrix, HMAC verification, state-machine validity, log redaction.</td><td><code class="inline">tests/unit/</code></td></tr>
+    <tr><td>Integration</td><td>HTTP layer with TestClient: <code class="inline">/jobs/fetch</code> + <code class="inline">/webhooks/zoom</code> auth and validation paths, healthz.</td><td><code class="inline">tests/integration/</code></td></tr>
+    <tr><td>Contract / fixtures</td><td>Recorded Zoom recordings-list response shapes. Scrubbed for secrets.</td><td><code class="inline">tests/fixtures/</code></td></tr>
+    <tr><td>End-to-end</td><td>Nightly in staging against a Zoom dev account.</td><td>CI scheduled job</td></tr>
+    <tr><td>Regression (auto-editor)</td><td>12 fixture recordings; trim ratio drift &gt; ±0.05 fails the upgrade.</td><td>see <code class="inline">ops/runbooks/auto-editor-upgrade.md</code></td></tr>
+  </tbody>
+</table>
+</section>
+
+<!-- ============== META ============== -->
+<section id="updating">
+<h2>Keeping this doc in sync</h2>
+<div class="callout">
+  <strong>Rule</strong>
+  Every change to this codebase must update this file in the same commit. Add a tile for a new dependency, a card for a new pattern, a row for a new test layer. Stale docs are worse than missing docs.
+</div>
+<p>If you're an AI agent: this rule is also stored in the project's memory under <em>feedback_keep_explainer_doc_in_sync.md</em>. Read it before opening a PR.</p>
+</section>
+
+<footer>
+  Last updated: 2026-04-28 (post pull-mode refactor) · Owner: Krishna Pallapolu · Source spec: <code class="inline">CLAUDE.md</code>
+</footer>
+
+</main>
+</div>
+
+<script>
+  // Sidebar: filter sections by name
+  const search = document.getElementById('tocSearch');
+  const links = Array.from(document.querySelectorAll('aside.toc a'));
+  search?.addEventListener('input', () => {
+    const q = search.value.trim().toLowerCase();
+    links.forEach(a => {
+      const match = !q || a.textContent.toLowerCase().includes(q);
+      a.classList.toggle('hidden', !match);
+    });
+  });
+
+  // Active section highlight
+  const ids = links.map(a => a.getAttribute('href')?.slice(1)).filter(Boolean);
+  const targets = ids.map(id => document.getElementById(id)).filter(Boolean);
+  const obs = new IntersectionObserver((entries) => {
+    entries.forEach(e => {
+      if (!e.isIntersecting) return;
+      const id = e.target.id;
+      links.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + id));
+    });
+  }, { rootMargin: '-30% 0px -65% 0px', threshold: 0 });
+  targets.forEach(t => obs.observe(t));
+
+  // Open all <details> when "expand all" key (a) is hit while focused on body
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'e' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      document.querySelectorAll('details.card').forEach(d => d.open = true);
+    }
+    if (e.key === 'c' && (e.metaKey || e.ctrlKey) && e.shiftKey) {
+      e.preventDefault();
+      document.querySelectorAll('details.card').forEach(d => d.open = false);
+    }
+  });
+</script>
+</body>
+</html>

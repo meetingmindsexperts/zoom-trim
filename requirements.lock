@@ -1,0 +1,31 @@
+# Lock file. Regenerate with:
+#   pip-compile --output-file=requirements.lock --extra=dev pyproject.toml
+# Until then, this file mirrors pyproject.toml's pinned versions for runtime.
+
+fastapi==0.115.4
+uvicorn[standard]==0.32.0
+pydantic==2.9.2
+pydantic-settings==2.6.1
+sqlalchemy==2.0.36
+alembic==1.13.3
+psycopg[binary]==3.2.3
+redis==5.2.0
+rq==2.0.0
+httpx==0.27.2
+structlog==24.4.0
+python-multipart==0.0.17
+itsdangerous==2.2.0
+authlib==1.3.2
+jinja2==3.1.4
+# auto-editor and av are installed separately in the Dockerfile because
+# auto-editor's metadata declares a `pyav` dep, but `pyav` doesn't exist on
+# PyPI under that name (only `av` does). We install `av` ourselves first,
+# then `auto-editor --no-deps`. See Dockerfile + PYTHON_EXPLAINER.html.
+av==13.1.0
+boto3==1.35.54
+ulid-py==1.1.0
+opentelemetry-api==1.27.0
+opentelemetry-sdk==1.27.0
+opentelemetry-instrumentation-fastapi==0.48b0
+prometheus-client==0.21.0
+tenacity==9.0.0

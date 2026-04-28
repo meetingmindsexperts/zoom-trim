@@ -1,0 +1,114 @@
+"""Job endpoints.
+
+POST /jobs/fetch  — trigger a date-range pull from Zoom and enqueue jobs.
+GET  /jobs/{id}   — read job status.
+GET  /jobs/{id}/download — stream the processed video back to the caller.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from app.auth.api_keys import require_trigger_hmac
+from app.db.session import session_scope
+from app.lib.errors import FetchBatchError
+from app.logging_config import get_logger
+from app.models.job import Job, JobStatus
+from app.services.fetch_batch import fetch_and_enqueue
+
+router = APIRouter()
+log = get_logger(__name__)
+
+
+class FetchRequest(BaseModel):
+    from_date: date = Field(..., description="Inclusive start date (YYYY-MM-DD)")
+    to_date: date = Field(..., description="Inclusive end date (YYYY-MM-DD)")
+    user_id: str = Field("me", description="Zoom user id; 'me' uses the S2S app's primary user")
+
+
+class FetchResponse(BaseModel):
+    batch_id: str
+    enqueued: int
+    skipped_duplicate: int
+    skipped_no_video: int
+
+
+class JobResponse(BaseModel):
+    id: uuid.UUID
+    recording_uuid: str
+    meeting_id: str
+    meeting_topic: str | None
+    host_email: str | None
+    status: JobStatus
+    error_code: str | None
+    correlation_id: str
+    fetch_batch_id: str | None
+    output_path: str | None
+    output_bytes: int | None
+    trim_ratio: float | None
+    created_at: datetime
+    updated_at: datetime
+
+
+def _to_response(j: Job) -> JobResponse:
+    return JobResponse(
+        id=j.id,
+        recording_uuid=j.recording_uuid,
+        meeting_id=j.meeting_id,
+        meeting_topic=j.meeting_topic,
+        host_email=j.host_email,
+        status=JobStatus(j.status),
+        error_code=j.error_code,
+        correlation_id=j.correlation_id,
+        fetch_batch_id=j.fetch_batch_id,
+        output_path=j.output_path,
+        output_bytes=j.output_bytes,
+        trim_ratio=j.trim_ratio,
+        created_at=j.created_at,
+        updated_at=j.updated_at,
+    )
+
+
+@router.post("/fetch", response_model=FetchResponse, dependencies=[Depends(require_trigger_hmac)])
+def fetch(req: FetchRequest) -> FetchResponse:
+    if req.to_date < req.from_date:
+        raise FetchBatchError("to_date_before_from_date")
+    if (req.to_date - req.from_date).days > 31:
+        # Zoom rejects ranges > ~1 month; surface a clear error early.
+        raise FetchBatchError("range_too_wide_max_31_days")
+    result = fetch_and_enqueue(req.from_date, req.to_date, req.user_id)
+    return FetchResponse(
+        batch_id=result.batch_id,
+        enqueued=result.enqueued,
+        skipped_duplicate=result.skipped_duplicate,
+        skipped_no_video=result.skipped_no_video,
+    )
+
+
+@router.get("/{job_id}", response_model=JobResponse)
+def get_job(job_id: uuid.UUID) -> JobResponse:
+    with session_scope() as s:
+        job = s.get(Job, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="job_not_found")
+        return _to_response(job)
+
+
+@router.get("/{job_id}/download")
+def download(job_id: uuid.UUID) -> FileResponse:
+    with session_scope() as s:
+        job = s.get(Job, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="job_not_found")
+        if JobStatus(job.status) != JobStatus.SUCCEEDED or not job.output_path:
+            raise HTTPException(status_code=409, detail="not_ready")
+        path = Path(job.output_path)
+    if not path.exists():
+        raise HTTPException(status_code=410, detail="output_missing")
+    return FileResponse(path, media_type="video/mp4", filename=path.name)

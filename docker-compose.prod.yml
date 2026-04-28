@@ -1,0 +1,40 @@
+# Production overrides. Use with:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Real prod uses ECS / systemd; this file documents the prod-shaped settings
+# so a single-VPS Hostinger deploy can mirror them.
+services:
+  app:
+    restart: always
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 2
+    volumes:
+      - scratch:/var/lib/zoom-trim/scratch  # mount LUKS-encrypted volume here
+    environment:
+      APP_ENV: production
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  worker:
+    restart: always
+    deploy:
+      resources:
+        limits:
+          # auto-editor is CPU-bound. Memory headroom for long recordings.
+          memory: 4g
+
+  postgres:
+    # In real prod this is RDS; container is a fallback.
+    restart: always
+    ports: []  # do not expose
+
+  redis:
+    restart: always
+    ports: []
+
+volumes:
+  scratch:
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/zoom-trim/scratch
