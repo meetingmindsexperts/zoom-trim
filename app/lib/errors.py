@@ -67,6 +67,10 @@ class NoAudioTrackError(PipelineError):
     code = "no_audio_track"
 
 
+class NoVideoTrackError(PipelineError):
+    code = "no_video_track"
+
+
 class EntireRecordingSilentError(PipelineError):
     code = "entire_recording_silent"
 

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import redis
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
@@ -17,8 +18,10 @@ from app.auth import oidc
 from app.auth.rbac import Action, current_principal, require
 from app.config import settings
 from app.db.session import session_scope
+from app.lib.errors import FetchBatchError
 from app.logging_config import LOG_STREAM_KEY, get_logger
 from app.models.job import Job
+from app.services.fetch_batch import fetch_and_enqueue
 
 router = APIRouter()
 log = get_logger(__name__)
@@ -61,12 +64,63 @@ def logout(request: Request) -> RedirectResponse:
 def jobs_page(
     request: Request,
     _: dict[str, object] = Depends(require(Action.VIEW_JOB_LIST)),
+    flash: str | None = None,
+    flash_kind: str | None = None,
 ) -> HTMLResponse:
     with session_scope() as s:
         rows = s.scalars(select(Job).order_by(Job.created_at.desc()).limit(100)).all()
     return templates.TemplateResponse(
-        request, "jobs_list.html", {"jobs": rows, "principal": current_principal(request)}
+        request,
+        "jobs_list.html",
+        {
+            "jobs": rows,
+            "principal": current_principal(request),
+            "flash": flash,
+            "flash_kind": flash_kind or "info",
+        },
     )
+
+
+@router.post("/trigger")
+def trigger_fetch(
+    request: Request,
+    from_date: date = Form(...),
+    to_date: date = Form(...),
+    user_id: str = Form("me"),
+    _: dict[str, object] = Depends(require(Action.RETRY_JOB)),
+) -> RedirectResponse:
+    """Admin form handler — same logic as POST /jobs/fetch but session-gated."""
+    principal = current_principal(request)
+    log.info(
+        "admin.trigger.invoked",
+        principal=principal.get("email"),
+        from_date=str(from_date),
+        to_date=str(to_date),
+        user_id=user_id,
+    )
+    try:
+        if to_date < from_date:
+            raise FetchBatchError("to_date_before_from_date")
+        if (to_date - from_date).days > 31:
+            raise FetchBatchError("range_too_wide_max_31_days")
+        result = fetch_and_enqueue(from_date, to_date, user_id)
+    except FetchBatchError as e:
+        log.warning("admin.trigger.invalid", reason=str(e))
+        return RedirectResponse(
+            f"/admin/jobs?flash=Fetch+rejected:+{e}&flash_kind=error",
+            status_code=303,
+        )
+    except Exception as e:
+        log.error("admin.trigger.error", error=repr(e))
+        return RedirectResponse(
+            f"/admin/jobs?flash=Fetch+failed:+{type(e).__name__}&flash_kind=error",
+            status_code=303,
+        )
+    msg = (
+        f"Fetched+{from_date}..{to_date}:+enqueued+{result.enqueued},+"
+        f"skipped_duplicate+{result.skipped_duplicate},+skipped_no_video+{result.skipped_no_video}"
+    )
+    return RedirectResponse(f"/admin/jobs?flash={msg}&flash_kind=success", status_code=303)
 
 
 @router.get("/jobs/{job_id}", response_class=HTMLResponse)
@@ -112,6 +166,34 @@ def _read_log_entries(min_level: str, query: str | None, limit: int) -> list[dic
         if len(out) >= limit:
             break
     return out
+
+
+@router.get("/pipeline", response_class=HTMLResponse)
+def pipeline_page(
+    request: Request,
+    _: dict[str, object] = Depends(require(Action.VIEW_JOB_LIST)),
+) -> HTMLResponse:
+    # Surface live in-flight jobs so the diagram isn't just abstract — each
+    # stage card shows which job is currently in that state, if any.
+    with session_scope() as s:
+        live = s.scalars(
+            select(Job).where(Job.status.in_(["pending", "downloading", "trimming", "finalizing"]))
+        ).all()
+        recent = s.scalars(
+            select(Job).where(Job.status.in_(["succeeded", "failed"])).order_by(Job.updated_at.desc()).limit(3)
+        ).all()
+    by_status: dict[str, list[Job]] = {}
+    for j in live:
+        by_status.setdefault(j.status, []).append(j)
+    return templates.TemplateResponse(
+        request,
+        "pipeline.html",
+        {
+            "principal": current_principal(request),
+            "by_status": by_status,
+            "recent": recent,
+        },
+    )
 
 
 @router.get("/docker", response_class=HTMLResponse)

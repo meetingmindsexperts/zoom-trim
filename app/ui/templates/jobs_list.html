@@ -16,12 +16,56 @@
 {% set in_flight = total - succeeded - failed %}
 
 {% block content %}
-<div class="flex items-center justify-between">
+<div class="flex flex-wrap items-center justify-between gap-3">
   <div>
     <h1 class="text-2xl font-semibold tracking-tight text-slate-900">Jobs</h1>
     <p class="mt-1 text-sm text-slate-500">Live view of recordings being trimmed. Auto-refreshes every 5s.</p>
   </div>
 </div>
+
+{% if flash %}
+{% set flash_styles = {
+  'success': 'bg-emerald-50 border-emerald-200 text-emerald-900',
+  'error':   'bg-rose-50 border-rose-200 text-rose-900',
+  'info':    'bg-blue-50 border-blue-200 text-blue-900',
+} %}
+<div class="mt-4 rounded-xl border px-4 py-3 text-sm {{ flash_styles.get(flash_kind, flash_styles.info) }}">{{ flash|replace('+', ' ') }}</div>
+{% endif %}
+
+<form method="post" action="/admin/trigger"
+      class="mt-4 rounded-xl border border-slate-200 bg-white p-5">
+  <div class="flex flex-wrap items-end gap-3">
+    <div>
+      <h2 class="text-sm font-semibold tracking-tight text-slate-900">Fetch &amp; process recordings</h2>
+      <p class="text-xs text-slate-500">Pull every Zoom recording in this date range and enqueue one job per recording.</p>
+    </div>
+  </div>
+
+  {% set today = '2026-04-28' %}
+  <div class="mt-4 grid gap-3 sm:grid-cols-[1fr,1fr,1fr,auto]">
+    <label class="flex flex-col gap-1">
+      <span class="text-xs font-medium text-slate-600">From date</span>
+      <input type="date" name="from_date" required value="2026-04-25"
+             class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-400">
+    </label>
+    <label class="flex flex-col gap-1">
+      <span class="text-xs font-medium text-slate-600">To date</span>
+      <input type="date" name="to_date" required value="{{ today }}"
+             class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-400">
+    </label>
+    <label class="flex flex-col gap-1">
+      <span class="text-xs font-medium text-slate-600">Zoom user</span>
+      <input type="text" name="user_id" value="me" placeholder="me or user-id"
+             class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-400">
+    </label>
+    <button type="submit"
+            class="inline-flex items-center justify-center gap-2 self-end rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+      Process
+    </button>
+  </div>
+  <p class="mt-3 text-[11px] text-slate-400">Range max 31 days. Re-running the same window is safe — recordings already enqueued are skipped via the <code class="mono">recording_uuid</code> UNIQUE constraint.</p>
+</form>
 
 <div class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
   {% set tile = 'rounded-xl border border-slate-200 bg-white px-4 py-3' %}

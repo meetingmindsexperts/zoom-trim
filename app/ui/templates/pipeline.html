@@ -1,0 +1,287 @@
+{% extends "base.html" %}
+{% block title %}How it works{% endblock %}
+
+{% set step_styles = {
+  'pending':     ('bg-slate-100 text-slate-700 border-slate-300',     'bg-slate-400'),
+  'downloading': ('bg-blue-50 text-blue-700 border-blue-300',         'bg-blue-500 animate-pulse'),
+  'trimming':    ('bg-indigo-50 text-indigo-700 border-indigo-300',   'bg-indigo-500 animate-pulse'),
+  'finalizing':  ('bg-violet-50 text-violet-700 border-violet-300',   'bg-violet-500 animate-pulse'),
+  'succeeded':   ('bg-emerald-50 text-emerald-700 border-emerald-300','bg-emerald-500'),
+  'failed':      ('bg-rose-50 text-rose-700 border-rose-300',         'bg-rose-500'),
+} %}
+
+{% macro live_jobs(status) %}
+  {% set jobs = by_status.get(status, []) %}
+  {% if jobs %}
+  <div class="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2">
+    <div class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">In this stage right now</div>
+    <ul class="mt-1 space-y-1 text-sm">
+      {% for j in jobs %}
+      <li><a href="/admin/jobs/{{ j.id }}" class="font-medium text-slate-800 hover:text-slate-900">{{ j.meeting_topic or j.meeting_id }}</a> <span class="mono text-xs text-slate-400">· {{ j.id|string|truncate(8, true, '') }}</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+{% endmacro %}
+
+{% block content %}
+<div hx-get="/admin/pipeline" hx-trigger="every 5s" hx-select="#pipeline-body" hx-target="#pipeline-body" hx-swap="outerHTML">
+
+<div>
+  <h1 class="text-2xl font-semibold tracking-tight text-slate-900">How it works</h1>
+  <p class="mt-1 text-sm text-slate-500">Every step from "I want this Zoom recording" to "I have a trimmed video on my Mac". Auto-refreshes every 5s — when a job is in flight, you'll see it land in the right stage below.</p>
+</div>
+
+<div id="pipeline-body">
+
+<!-- ============ STEP 0 ============ -->
+<div class="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
+  <div class="flex items-start gap-4">
+    <span class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-slate-900 text-sm font-bold text-white">0</span>
+    <div class="flex-1">
+      <h2 class="text-lg font-semibold tracking-tight text-slate-900">Trigger — how a recording enters the pipeline</h2>
+      <p class="mt-1 text-sm text-slate-500">There are three ways to tell the system "process this recording".</p>
+
+      <div class="mt-4 grid gap-3 sm:grid-cols-3 text-sm">
+        <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div class="font-semibold text-slate-900">A · CLI fetch</div>
+          <div class="mt-1 text-xs text-slate-500">For backfill / manual catch-up</div>
+          <pre class="mono mt-2 overflow-x-auto rounded bg-white p-2 text-[11px] text-slate-700"><code>docker compose exec app \
+  python -m app.cli fetch \
+  --from 2026-04-25 \
+  --to 2026-04-28 \
+  --user me</code></pre>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div class="font-semibold text-slate-900">B · HTTP fetch (signed)</div>
+          <div class="mt-1 text-xs text-slate-500">For cron / scheduler</div>
+          <pre class="mono mt-2 overflow-x-auto rounded bg-white p-2 text-[11px] text-slate-700"><code>POST /jobs/fetch
+x-trigger-signature: &lt;hmac&gt;
+x-trigger-timestamp: &lt;unix&gt;
+
+{"from_date":"...", "to_date":"..."}</code></pre>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div class="font-semibold text-slate-900">C · Zoom webhook</div>
+          <div class="mt-1 text-xs text-slate-500">For live capture (needs HTTPS)</div>
+          <pre class="mono mt-2 overflow-x-auto rounded bg-white p-2 text-[11px] text-slate-700"><code>POST /webhooks/zoom
+x-zm-signature: &lt;hmac&gt;
+
+event=recording.completed</code></pre>
+        </div>
+      </div>
+
+      <div class="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-600">
+        <span class="font-semibold text-slate-900">Behind the scenes:</span>
+        Either path calls the <code class="mono rounded bg-white px-1.5 py-0.5 text-xs">zoom.us/v2/users/me/recordings</code> API (S2S OAuth), filters for the preferred file type (<code class="mono">shared_screen_with_speaker_view</code>, falling back to gallery), and inserts one row per recording into the <code class="mono">jobs</code> table. The <code class="mono">recording_uuid</code> column is UNIQUE, so re-running the same range never enqueues duplicates.
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="my-2 flex justify-center"><svg class="h-6 w-6 text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12l7 7 7-7"/></svg></div>
+
+<!-- ============ STEP 1: PENDING ============ -->
+{% set badge, dot = step_styles.pending %}
+<div class="rounded-2xl border-2 border-dashed border-slate-200 bg-white p-6">
+  <div class="flex items-start gap-4">
+    <span class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-slate-900 text-sm font-bold text-white">1</span>
+    <div class="flex-1">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="text-lg font-semibold tracking-tight text-slate-900">Pending</h2>
+        <span class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium {{ badge }}">
+          <span class="h-1.5 w-1.5 rounded-full {{ dot }}"></span>status=pending
+        </span>
+      </div>
+      <p class="mt-1 text-sm text-slate-500">Job row exists; the RQ queue has a task waiting for a free worker.</p>
+      <ul class="mt-3 space-y-1 text-sm text-slate-700">
+        <li class="flex gap-2"><span class="text-slate-400">·</span>Worker picks up the task in the order queued. Concurrency = CPU count − 1.</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span>Typical wait: under 1 second, unless the queue is deep.</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span>Files: nothing on disk yet.</li>
+      </ul>
+      {{ live_jobs('pending') }}
+    </div>
+  </div>
+</div>
+
+<div class="my-2 flex justify-center"><svg class="h-6 w-6 text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12l7 7 7-7"/></svg></div>
+
+<!-- ============ STEP 2: DOWNLOADING ============ -->
+{% set badge, dot = step_styles.downloading %}
+<div class="rounded-2xl border-2 border-dashed border-blue-200 bg-white p-6">
+  <div class="flex items-start gap-4">
+    <span class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-blue-600 text-sm font-bold text-white">2</span>
+    <div class="flex-1">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="text-lg font-semibold tracking-tight text-slate-900">Downloading from Zoom</h2>
+        <span class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium {{ badge }}">
+          <span class="h-1.5 w-1.5 rounded-full {{ dot }}"></span>status=downloading
+        </span>
+      </div>
+      <p class="mt-1 text-sm text-slate-500">The worker fetches a fresh access token, streams the MP4 directly off Zoom's CDN to local scratch.</p>
+      <ul class="mt-3 space-y-1 text-sm text-slate-700">
+        <li class="flex gap-2"><span class="text-slate-400">·</span>Uses S2S OAuth bearer; original captured URL is the primary path, the <code class="mono">/meetings/{uuid}/recordings</code> API is a fallback if the URL goes stale.</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span>Resumable via <code class="mono">Range:</code> headers. 5 retries with exponential backoff; if the file's already complete, short-circuits immediately (no 416).</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span><strong>Files:</strong> <code class="mono">/var/lib/zoom-trim/scratch/{meeting_id}_{recording_uuid}.mp4</code> grows during this stage.</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span>Pre-flight: requires 4× expected size free on disk; sets <code class="mono">original_path</code> on success so the file survives past trim and can be inspected even if trim fails.</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span>Typical duration: 30s – 5min depending on size.</li>
+      </ul>
+      {{ live_jobs('downloading') }}
+    </div>
+  </div>
+</div>
+
+<div class="my-2 flex justify-center"><svg class="h-6 w-6 text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12l7 7 7-7"/></svg></div>
+
+<!-- ============ STEP 3: TRIMMING ============ -->
+{% set badge, dot = step_styles.trimming %}
+<div class="rounded-2xl border-2 border-dashed border-indigo-200 bg-white p-6">
+  <div class="flex items-start gap-4">
+    <span class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-sm font-bold text-white">3</span>
+    <div class="flex-1">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="text-lg font-semibold tracking-tight text-slate-900">Trimming silence with auto-editor</h2>
+        <span class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium {{ badge }}">
+          <span class="h-1.5 w-1.5 rounded-full {{ dot }}"></span>status=trimming
+        </span>
+      </div>
+      <p class="mt-1 text-sm text-slate-500">auto-editor scans every audio frame, marks segments below the threshold as silent, drops them, and re-encodes the remaining footage with crossfades at every cut.</p>
+      <ul class="mt-3 space-y-1 text-sm text-slate-700">
+        <li class="flex gap-2"><span class="text-slate-400">·</span>Defaults: <code class="mono">--margin 0.3sec --edit audio:threshold=0.04 --video-codec libx264 --video-bitrate 2M --audio-bitrate 128k</code>.</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span>Output codec is libx264 capped at 2 Mbps to keep trimmed file size in line with Zoom's source.</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span><strong>Files:</strong> writes <code class="mono">{name}.trimmed.mp4</code> next to the original in scratch.</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span>60-min hard timeout. CPU-bound — pegs one core for the duration.</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span>Typical duration: 10-50% of the recording's wall time on a small EC2 instance.</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span>Common failures: <code class="mono">no_audio_track</code>, <code class="mono">entire_recording_silent</code> (threshold too high), <code class="mono">trim_timeout</code>.</li>
+      </ul>
+      {{ live_jobs('trimming') }}
+    </div>
+  </div>
+</div>
+
+<div class="my-2 flex justify-center"><svg class="h-6 w-6 text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12l7 7 7-7"/></svg></div>
+
+<!-- ============ STEP 4: FINALIZING ============ -->
+{% set badge, dot = step_styles.finalizing %}
+<div class="rounded-2xl border-2 border-dashed border-violet-200 bg-white p-6">
+  <div class="flex items-start gap-4">
+    <span class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-violet-600 text-sm font-bold text-white">4</span>
+    <div class="flex-1">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="text-lg font-semibold tracking-tight text-slate-900">Finalizing — moving to the durable output dir</h2>
+        <span class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium {{ badge }}">
+          <span class="h-1.5 w-1.5 rounded-full {{ dot }}"></span>status=finalizing
+        </span>
+      </div>
+      <p class="mt-1 text-sm text-slate-500">Both the original and the trimmed files move out of scratch into <code class="mono">OUTPUT_DIR</code>, which is bind-mounted to <code class="mono">~/Movies/zoom-trimmed/</code> on your Mac.</p>
+      <ul class="mt-3 space-y-1 text-sm text-slate-700">
+        <li class="flex gap-2"><span class="text-slate-400">·</span><code class="mono">shutil.move</code> — atomic on the same filesystem, copy-then-delete across devices. Either way the destination file is fully written before the path is recorded, so the API never serves a partial file.</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span><strong>Naming:</strong> <code class="mono">{YYYY-MM-DD}_{meeting_id}_{recording_uuid_tail}.original.mp4</code> + <code class="mono">.trimmed.mp4</code>.</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span>Records <code class="mono">output_path</code>, <code class="mono">output_bytes</code>, <code class="mono">original_path</code>, <code class="mono">original_bytes</code> on the job row.</li>
+        <li class="flex gap-2"><span class="text-slate-400">·</span>Typical duration: a few seconds for an in-place rename, longer for cross-device.</li>
+      </ul>
+      {{ live_jobs('finalizing') }}
+    </div>
+  </div>
+</div>
+
+<div class="my-2 flex justify-center"><svg class="h-6 w-6 text-slate-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12l7 7 7-7"/></svg></div>
+
+<!-- ============ STEP 5: SUCCEEDED ============ -->
+{% set badge, dot = step_styles.succeeded %}
+<div class="rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-6">
+  <div class="flex items-start gap-4">
+    <span class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-sm font-bold text-white">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+    </span>
+    <div class="flex-1">
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="text-lg font-semibold tracking-tight text-emerald-900">Succeeded</h2>
+        <span class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium {{ badge }}">
+          <span class="h-1.5 w-1.5 rounded-full {{ dot }}"></span>status=succeeded
+        </span>
+      </div>
+      <p class="mt-1 text-sm text-emerald-800">Terminal state. Both files live in <code class="mono">~/Movies/zoom-trimmed/</code> — open them in Finder, QuickTime, or stream them inline from the admin UI.</p>
+      <ul class="mt-3 space-y-1 text-sm text-emerald-900">
+        <li class="flex gap-2"><span class="text-emerald-500">·</span>Available URLs (no auth in dev):
+          <ul class="mt-1 ml-4 space-y-0.5 mono text-xs">
+            <li><code>GET /jobs/{id}/download</code> — trimmed (download)</li>
+            <li><code>GET /jobs/{id}/download?inline=true</code> — trimmed (in-browser playback)</li>
+            <li><code>GET /jobs/{id}/download/original</code> — original (download)</li>
+            <li><code>GET /jobs/{id}/download/original?inline=true</code> — original (in-browser playback)</li>
+            <li><code>GET /jobs/{id}</code> — full JSON</li>
+          </ul>
+        </li>
+        <li class="flex gap-2"><span class="text-emerald-500">·</span>Job detail page shows both videos side-by-side with download buttons.</li>
+      </ul>
+      {% if recent %}
+      <div class="mt-4">
+        <div class="text-[10px] font-semibold uppercase tracking-wide text-emerald-700">Recent</div>
+        <ul class="mt-1 space-y-1 text-sm">
+          {% for j in recent %}
+          <li class="flex items-center gap-2">
+            {% if j.status == 'succeeded' %}
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3 text-emerald-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+            {% else %}
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3 text-rose-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            {% endif %}
+            <a href="/admin/jobs/{{ j.id }}" class="font-medium text-slate-900 hover:underline">{{ j.meeting_topic or j.meeting_id }}</a>
+            <span class="mono text-xs text-slate-500">· {{ j.status }}{% if j.error_code %} ({{ j.error_code }}){% endif %}</span>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- ============ FAILED PATH ============ -->
+<div class="mt-8 rounded-2xl border-2 border-rose-200 bg-rose-50/40 p-6">
+  <div class="flex items-start gap-4">
+    <span class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-rose-600 text-sm font-bold text-white">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </span>
+    <div class="flex-1">
+      <h2 class="text-lg font-semibold tracking-tight text-rose-900">Failed (any stage can land here)</h2>
+      <p class="mt-1 text-sm text-rose-800">If anything raises, the job ends with <code class="mono">status=failed</code>, <code class="mono">error_code</code> + <code class="mono">error_detail</code> populated, and a stack trace on the detail page.</p>
+      <p class="mt-2 text-sm text-rose-900"><strong>Important:</strong> if download finished before the failure, <code class="mono">original_path</code> is still set and <code class="mono">/jobs/{id}/download/original</code> still streams the un-trimmed file. You can review the raw recording even when the trim couldn't run.</p>
+      <p class="mt-2 text-sm text-rose-800">Common error codes: <code class="mono">trim_tool_error</code>, <code class="mono">entire_recording_silent</code>, <code class="mono">no_audio_track</code>, <code class="mono">source_gone</code> (recording deleted on Zoom), <code class="mono">cancelled_by_operator</code>.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ============ DATA FLOW DIAGRAM ============ -->
+<div class="mt-10 rounded-2xl border border-slate-200 bg-white p-6">
+  <h2 class="text-lg font-semibold tracking-tight text-slate-900">Where data lives at each step</h2>
+  <p class="mt-1 text-sm text-slate-500">Every byte the pipeline touches and where to find it.</p>
+
+  <div class="mt-5 overflow-x-auto">
+    <table class="min-w-full divide-y divide-slate-200 text-sm">
+      <thead class="bg-slate-50 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+        <tr>
+          <th class="px-4 py-2.5">Stage</th>
+          <th class="px-4 py-2.5">Job row</th>
+          <th class="px-4 py-2.5">Files on disk</th>
+          <th class="px-4 py-2.5">External calls</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        <tr><td class="px-4 py-2.5 mono">trigger</td><td class="px-4 py-2.5">INSERT pending</td><td class="px-4 py-2.5 text-slate-400">—</td><td class="px-4 py-2.5">Zoom <code class="mono text-xs">GET /users/me/recordings</code></td></tr>
+        <tr><td class="px-4 py-2.5 mono">downloading</td><td class="px-4 py-2.5">→ scratch_path, original_path, original_bytes</td><td class="px-4 py-2.5 mono text-xs">scratch/{meeting}_{uuid}.mp4</td><td class="px-4 py-2.5">Zoom CDN streaming download</td></tr>
+        <tr><td class="px-4 py-2.5 mono">trimming</td><td class="px-4 py-2.5">→ input_duration_s, output_duration_s, trim_ratio</td><td class="px-4 py-2.5 mono text-xs">+ scratch/{name}.trimmed.mp4</td><td class="px-4 py-2.5">ffprobe (local) for durations</td></tr>
+        <tr><td class="px-4 py-2.5 mono">finalizing</td><td class="px-4 py-2.5">→ output_path, output_bytes (and rewrites original_path to OUTPUT_DIR)</td><td class="px-4 py-2.5 mono text-xs">~/Movies/zoom-trimmed/...mp4</td><td class="px-4 py-2.5 text-slate-400">none</td></tr>
+        <tr><td class="px-4 py-2.5 mono">succeeded</td><td class="px-4 py-2.5">status=succeeded</td><td class="px-4 py-2.5 mono text-xs">Files persist; scratch cleared</td><td class="px-4 py-2.5 text-slate-400">none</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="mt-6 text-center text-xs text-slate-400">
+  Spec: <a href="https://github.com/meetingmindsexperts/zoom-trim/blob/main/CLAUDE.md" class="underline hover:text-slate-700">CLAUDE.md</a> ·
+  Errors faced: <a href="https://github.com/meetingmindsexperts/zoom-trim/blob/main/REINFORCEMENT.md" class="underline hover:text-slate-700">REINFORCEMENT.md</a>
+</div>
+
+</div><!-- /pipeline-body -->
+</div><!-- /auto-refresh wrapper -->
+{% endblock %}

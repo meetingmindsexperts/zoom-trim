@@ -216,6 +216,26 @@ The list is preference-ordered: speaker-view variants still win when present, ga
 
 ---
 
+## 11. Trim fallback chain — quiet recordings shouldn't block the pipeline
+
+**Symptom.** A 5MB "Featured Session" clip kept failing with `entire_recording_silent` even though it had clearly *recorded something*. ffprobe showed audio at ~3 kbps — essentially noise floor.
+
+**Root cause.** auto-editor's silence detection has a hard threshold; below it, the entire timeline is "silent" and the encode produces zero output. Different recordings need different thresholds. The CLAUDE.md §9.3 conservative-fallback prescription was correct but hadn't been implemented.
+
+**Fix.** Three-tier fallback in [`app/workers/trim.py`](app/workers/trim.py):
+
+1. **Primary** — `--margin 0.3sec --edit audio:threshold=0.04` (the documented default)
+2. **Conservative** — on empty-timeline output, retry with `--margin 0.5sec --edit audio:threshold=0.001`. Catches anything above the actual noise floor.
+3. **Pass-through** — if both fail, ffmpeg stream-copies the source to `.trimmed.mp4` (`-c copy`, no re-encode), records `trim_ratio=0`, marks `succeeded`. The operator gets a reviewable file; the UI's "0% shorter" stat communicates "we couldn't trim this."
+
+**Side-fix.** Original `_run_auto_editor()` always pre-pended `DEFAULT_ARGS`, which meant the fallback retry duplicated `--margin`. auto-editor 25.x rejects duplicate flags. Restructured to pass full arg lists from the caller.
+
+**Side-fix #2.** Added `NoVideoTrackError` for the case where Zoom labels a recording as a video type but ships an audio-only MP4 (presenter never enabled camera). ffprobe-checks the file before invoking auto-editor and surfaces the clearer error code.
+
+**Generalization.** Any pipeline stage that filters or detects content needs an answer for "what if there's nothing to detect?" Three options, in order of operator preference: (a) succeed with a clearer signal that nothing happened (`trim_ratio=0`), (b) fail with a precise error code that tells them what to do next, (c) fail generically. We default to (a) when it's safe; (b) when it isn't.
+
+---
+
 ## Patterns that emerged
 
 A few themes show up across multiple bugs above:

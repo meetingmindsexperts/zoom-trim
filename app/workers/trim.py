@@ -21,6 +21,7 @@ from app.db.session import session_scope
 from app.lib.errors import (
     EntireRecordingSilentError,
     NoAudioTrackError,
+    NoVideoTrackError,
     TrimTimeoutError,
     TrimToolError,
 )
@@ -49,12 +50,14 @@ def _output_path(input_path: Path) -> Path:
 
 
 def _run_auto_editor(
-    input_path: Path, output_path: Path, extra_args: list[str], timeout: int
+    input_path: Path, output_path: Path, args: list[str], timeout: int
 ) -> tuple[int, str]:
+    """Caller-controlled args. auto-editor 25.x rejects duplicate flags, so we
+    don't auto-prepend DEFAULT_ARGS — pass the full arg list each time."""
     bin_path = shutil.which("auto-editor")
     if bin_path is None:
         raise TrimToolError("auto_editor_not_installed")
-    cmd = [bin_path, str(input_path), *DEFAULT_ARGS, *extra_args, "-o", str(output_path)]
+    cmd = [bin_path, str(input_path), *args, "-o", str(output_path)]
     log.info("trim.invoke", cmd=cmd, timeout=timeout)
     try:
         result = subprocess.run(  # noqa: S603 — explicit args, no shell
@@ -95,6 +98,95 @@ def _media_duration(path: Path) -> float | None:
         return None
 
 
+def _has_video_stream(path: Path) -> bool:
+    """True iff the container has at least one decoded video stream.
+
+    Zoom occasionally labels a recording as `shared_screen_with_speaker_view`
+    (a video type) but delivers an audio-only MP4 — usually because the
+    presenter never enabled their camera or screen share. auto-editor can't
+    render a video output from audio-only input, so we surface this as
+    `no_video_track` rather than the misleading `entire_recording_silent`.
+    """
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe is None:
+        return True  # can't tell; assume yes and let auto-editor decide
+    rc = subprocess.run(  # noqa: S603
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    return rc.stdout.strip() == "video"
+
+
+# CLAUDE.md §9.3 conservative fallback: when the default threshold (0.04)
+# judges the entire recording silent, retry with an essentially-zero
+# threshold and a generous margin so any audible content survives. The
+# encode flags are preserved across the retry; only the silence-detection
+# inputs change.
+_FALLBACK_ARGS = [
+    "--margin", "0.5sec",
+    "--edit", "audio:threshold=0.001",
+    "--video-codec", "libx264",
+    "--video-bitrate", "2M",
+    "--audio-bitrate", "128k",
+]
+
+
+def _empty_timeline(stderr: str) -> bool:
+    s = stderr.lower()
+    return "empty audio timeline" in s or "empty timeline" in s
+
+
+def _attempt_trim(
+    scratch: Path, output: Path, args: list[str], timeout: int
+) -> tuple[int, str]:
+    rc, stderr = _run_auto_editor(scratch, output, args, timeout)
+    if rc == 0 and output.exists() and output.stat().st_size > 0:
+        return rc, stderr
+    if rc == 0 and (not output.exists() or output.stat().st_size == 0):
+        # Treat zero-byte output the same as the explicit empty-timeline error.
+        return 1, "empty audio timeline (zero-length output)"
+    return rc, stderr
+
+
+def _ffmpeg_passthrough(scratch: Path, output: Path, timeout: int) -> bool:
+    """Last-resort fallback when both auto-editor passes can't find audio
+    above the noise floor. Stream-copy the source to the output filename so
+    the pipeline produces *something* the operator can review.
+
+    trim_ratio is set to 0 by the caller to signal "no trim happened".
+    """
+    bin_path = shutil.which("ffmpeg")
+    if bin_path is None:
+        return False
+    cmd = [bin_path, "-y", "-i", str(scratch), "-c", "copy", str(output)]
+    log.info("trim.ffmpeg_passthrough.invoke", cmd=cmd)
+    try:
+        result = subprocess.run(  # noqa: S603
+            cmd, capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return (
+        result.returncode == 0
+        and output.exists()
+        and output.stat().st_size > 0
+    )
+
+
 def trim_recording(job_id: uuid.UUID, extra_args: list[str] | None = None) -> None:
     with session_scope() as s:
         job = s.scalars(select(Job).where(Job.id == job_id)).one()
@@ -102,21 +194,54 @@ def trim_recording(job_id: uuid.UUID, extra_args: list[str] | None = None) -> No
     if not scratch.exists():
         raise TrimToolError("source_missing")
 
+    if not _has_video_stream(scratch):
+        raise NoVideoTrackError(
+            "Zoom delivered an audio-only file under a video recording_type — "
+            "the presenter likely never enabled camera or screen share. "
+            "The original audio is preserved at original_path."
+        )
+
     timeout = settings.trim_timeout_seconds
     output = _output_path(scratch)
 
-    rc, stderr = _run_auto_editor(scratch, output, extra_args or [], timeout)
+    primary_args = [*DEFAULT_ARGS, *(extra_args or [])]
+    rc, stderr = _attempt_trim(scratch, output, primary_args, timeout)
     if rc != 0:
         lowered = stderr.lower()
         if "no audio" in lowered:
             raise NoAudioTrackError(stderr.strip()[:500])
-        # auto-editor 25.x emits this when every audio segment is below the
-        # threshold and there's nothing left to render. Classify it the same
-        # as a zero-length output so operators can re-trim with a lower
-        # threshold or the conservative preset (CLAUDE.md §9.3).
-        if "empty audio timeline" in lowered or "empty timeline" in lowered:
-            raise EntireRecordingSilentError(stderr.strip()[:500])
-        raise TrimToolError(stderr.strip()[:500])
+        if _empty_timeline(stderr):
+            # Conservative-preset retry: if every segment was below 0.04, try
+            # 0.001. For most "quiet but not actually silent" recordings this
+            # turns the whole file into one big "loud" segment.
+            log.warning(
+                "trim.empty_timeline.retry_conservative",
+                job_id=str(job_id),
+                first_pass_stderr=stderr.strip()[:200],
+            )
+            if output.exists():
+                output.unlink()
+            rc2, stderr2 = _attempt_trim(scratch, output, _FALLBACK_ARGS, timeout)
+            if rc2 == 0:
+                stderr = stderr2
+            else:
+                # Both threshold passes failed — recording's audio is below
+                # auto-editor's detection floor. Pass-through copy so the
+                # operator at least gets a reviewable file; trim_ratio=0
+                # makes "no trim happened" explicit in the UI.
+                log.warning(
+                    "trim.passthrough.fallback",
+                    job_id=str(job_id),
+                    reason="audio below noise floor; auto-editor cannot detect speech",
+                )
+                if output.exists():
+                    output.unlink()
+                if not _ffmpeg_passthrough(scratch, output, timeout):
+                    raise EntireRecordingSilentError(
+                        stderr2.strip()[:500] or "no_audio_above_floor"
+                    )
+        else:
+            raise TrimToolError(stderr.strip()[:500])
 
     if not output.exists() or output.stat().st_size == 0:
         raise EntireRecordingSilentError(str(output))
